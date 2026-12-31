@@ -1,0 +1,245 @@
+package com.shibma.island.data
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.shibma.island.core.CutoutConfig
+import com.shibma.island.core.CutoutPreset
+import com.shibma.island.core.EnabledActivities
+import com.shibma.island.core.IslandMode
+import com.shibma.island.core.IslandSettings
+import com.shibma.island.core.RotationDockMode
+import com.shibma.island.core.StartPreset
+import com.shibma.island.core.ThemeStyle
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.islandDataStore: DataStore<Preferences> by preferencesDataStore(name = "island_settings")
+
+class IslandPreferences(private val context: Context) {
+
+    private object Keys {
+        val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
+        val SERVICE_ENABLED = booleanPreferencesKey("service_enabled")
+        val ISLAND_MODE = stringPreferencesKey("island_mode")
+        val START_PRESET = stringPreferencesKey("start_preset")
+        val THEME_STYLE = stringPreferencesKey("theme_style")
+        val OFFLINE_ONLY = booleanPreferencesKey("offline_only")
+        val LYRICS_FALLBACK = booleanPreferencesKey("lyrics_fallback")
+        val EXPANDED_ALBUM_TINT = booleanPreferencesKey("expanded_album_tint")
+        val GHOST_TOUCH = booleanPreferencesKey("ghost_touch")
+        val POSITION_LOCKED = booleanPreferencesKey("position_locked")
+        val AUTO_HIDE_PLAYER = booleanPreferencesKey("auto_hide_player")
+        val AUTO_HIDE_LANDSCAPE = booleanPreferencesKey("auto_hide_landscape")
+        val HAPTIC_FEEDBACK = booleanPreferencesKey("haptic_feedback")
+        val OTP_AUTO_CLEAR_SEC = intPreferencesKey("otp_auto_clear_sec")
+        val STANDBY_ENABLED = booleanPreferencesKey("standby_enabled")
+        val DEBUG_LOGGING = booleanPreferencesKey("debug_logging")
+
+        val CUTOUT_PRESET = stringPreferencesKey("cutout_preset")
+        val CUTOUT_X = floatPreferencesKey("cutout_x")
+        val CUTOUT_Y = floatPreferencesKey("cutout_y")
+        val CUTOUT_W = floatPreferencesKey("cutout_w")
+        val CUTOUT_H = floatPreferencesKey("cutout_h")
+        val CUTOUT_CORNER = floatPreferencesKey("cutout_corner")
+        val COMPANION_X = floatPreferencesKey("companion_x")
+        val COMPANION_Y = floatPreferencesKey("companion_y")
+        val ROTATION_DOCK = stringPreferencesKey("rotation_dock")
+
+        val ACT_CALLS = booleanPreferencesKey("act_calls")
+        val ACT_OTP = booleanPreferencesKey("act_otp")
+        val ACT_NOTIFICATIONS = booleanPreferencesKey("act_notifications")
+        val ACT_MEDIA = booleanPreferencesKey("act_media")
+        val ACT_TIMERS = booleanPreferencesKey("act_timers")
+        val ACT_CHARGING = booleanPreferencesKey("act_charging")
+        val ACT_BLUETOOTH = booleanPreferencesKey("act_bluetooth")
+
+        val BLOCKED_NOTIF_PKGS = stringSetPreferencesKey("blocked_notif_pkgs")
+    }
+
+    val settingsFlow: Flow<IslandSettings> = context.islandDataStore.data.map { prefs ->
+        val mode = prefs[Keys.ISLAND_MODE]?.let { runCatching { IslandMode.valueOf(it) }.getOrNull() }
+            ?: IslandMode.COMPANION
+        val preset = prefs[Keys.START_PRESET]?.let { runCatching { StartPreset.valueOf(it) }.getOrNull() }
+            ?: StartPreset.MEDIA_AND_CALLS
+        val theme = prefs[Keys.THEME_STYLE]?.let { runCatching { ThemeStyle.valueOf(it) }.getOrNull() }
+            ?: ThemeStyle.LIQUID_GLASS_DARK
+        val cutoutPreset = prefs[Keys.CUTOUT_PRESET]?.let { runCatching { CutoutPreset.valueOf(it) }.getOrNull() }
+            ?: CutoutPreset.AUTO_DETECT
+        val rotationDock = prefs[Keys.ROTATION_DOCK]?.let { runCatching { RotationDockMode.valueOf(it) }.getOrNull() }
+            ?: RotationDockMode.AUTO_HIDE_LANDSCAPE
+
+        IslandSettings(
+            onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
+            serviceEnabled = prefs[Keys.SERVICE_ENABLED] ?: false,
+            islandMode = mode,
+            startPreset = preset,
+            themeStyle = theme,
+            offlineOnly = prefs[Keys.OFFLINE_ONLY] ?: false,
+            lyricsFallbackSources = prefs[Keys.LYRICS_FALLBACK] ?: true,
+            showExpandedAlbumTint = prefs[Keys.EXPANDED_ALBUM_TINT] ?: true,
+            ghostTouchClickThrough = prefs[Keys.GHOST_TOUCH] ?: false,
+            positionLocked = prefs[Keys.POSITION_LOCKED] ?: false,
+            autoHideInPlayer = prefs[Keys.AUTO_HIDE_PLAYER] ?: true,
+            autoHideFullscreenLandscape = prefs[Keys.AUTO_HIDE_LANDSCAPE] ?: true,
+            hapticFeedback = prefs[Keys.HAPTIC_FEEDBACK] ?: true,
+            otpAutoClearSeconds = prefs[Keys.OTP_AUTO_CLEAR_SEC] ?: 45,
+            standbyModeEnabled = prefs[Keys.STANDBY_ENABLED] ?: true,
+            cutoutConfig = CutoutConfig(
+                preset = cutoutPreset,
+                offsetXDp = prefs[Keys.CUTOUT_X] ?: 0f,
+                offsetYDp = prefs[Keys.CUTOUT_Y] ?: 0f,
+                widthDp = prefs[Keys.CUTOUT_W] ?: 156f,
+                heightDp = prefs[Keys.CUTOUT_H] ?: 36f,
+                cornerRadiusDp = prefs[Keys.CUTOUT_CORNER] ?: 24f,
+                companionXDp = prefs[Keys.COMPANION_X] ?: 0f,
+                companionYDp = prefs[Keys.COMPANION_Y] ?: 52f,
+                rotationDockMode = rotationDock
+            ),
+            enabledActivities = EnabledActivities(
+                calls = prefs[Keys.ACT_CALLS] ?: true,
+                otp = prefs[Keys.ACT_OTP] ?: true,
+                notifications = prefs[Keys.ACT_NOTIFICATIONS] ?: true,
+                mediaLyrics = prefs[Keys.ACT_MEDIA] ?: true,
+                timersAndProgress = prefs[Keys.ACT_TIMERS] ?: true,
+                chargingAndBattery = prefs[Keys.ACT_CHARGING] ?: true,
+                bluetoothAudio = prefs[Keys.ACT_BLUETOOTH] ?: true
+            ),
+            blockedNotificationPackages = prefs[Keys.BLOCKED_NOTIF_PKGS] ?: emptySet(),
+            showDebugLogging = prefs[Keys.DEBUG_LOGGING] ?: false
+        )
+    }
+
+    suspend fun completeOnboarding(
+        mode: IslandMode,
+        preset: StartPreset,
+        theme: ThemeStyle
+    ) {
+        val activities = when (preset) {
+            StartPreset.LYRICS_ONLY -> EnabledActivities(
+                calls = false, otp = false, notifications = false,
+                mediaLyrics = true, timersAndProgress = false,
+                chargingAndBattery = false, bluetoothAudio = false
+            )
+            StartPreset.MEDIA_AND_CALLS -> EnabledActivities(
+                calls = true, otp = true, notifications = false,
+                mediaLyrics = true, timersAndProgress = true,
+                chargingAndBattery = false, bluetoothAudio = false
+            )
+            StartPreset.FULL_EXPERIENCE -> EnabledActivities()
+        }
+        context.islandDataStore.edit { p ->
+            p[Keys.ONBOARDING_COMPLETED] = true
+            p[Keys.ISLAND_MODE] = mode.name
+            p[Keys.START_PRESET] = preset.name
+            p[Keys.THEME_STYLE] = theme.name
+            p[Keys.ACT_CALLS] = activities.calls
+            p[Keys.ACT_OTP] = activities.otp
+            p[Keys.ACT_NOTIFICATIONS] = activities.notifications
+            p[Keys.ACT_MEDIA] = activities.mediaLyrics
+            p[Keys.ACT_TIMERS] = activities.timersAndProgress
+            p[Keys.ACT_CHARGING] = activities.chargingAndBattery
+            p[Keys.ACT_BLUETOOTH] = activities.bluetoothAudio
+        }
+    }
+
+    suspend fun updateServiceEnabled(enabled: Boolean) {
+        context.islandDataStore.edit { it[Keys.SERVICE_ENABLED] = enabled }
+    }
+
+    suspend fun updateMode(mode: IslandMode) {
+        context.islandDataStore.edit { it[Keys.ISLAND_MODE] = mode.name }
+    }
+
+    suspend fun updateTheme(theme: ThemeStyle) {
+        context.islandDataStore.edit { it[Keys.THEME_STYLE] = theme.name }
+    }
+
+    suspend fun updateOfflineOnly(offlineOnly: Boolean) {
+        context.islandDataStore.edit { it[Keys.OFFLINE_ONLY] = offlineOnly }
+    }
+
+    suspend fun updateLyricsFallback(enabled: Boolean) {
+        context.islandDataStore.edit { it[Keys.LYRICS_FALLBACK] = enabled }
+    }
+
+    suspend fun updateExpandedAlbumTint(enabled: Boolean) {
+        context.islandDataStore.edit { it[Keys.EXPANDED_ALBUM_TINT] = enabled }
+    }
+
+    suspend fun updateGhostTouch(enabled: Boolean) {
+        context.islandDataStore.edit { it[Keys.GHOST_TOUCH] = enabled }
+    }
+
+    suspend fun updatePositionLocked(locked: Boolean) {
+        context.islandDataStore.edit { it[Keys.POSITION_LOCKED] = locked }
+    }
+
+    suspend fun updateAutoHideInPlayer(enabled: Boolean) {
+        context.islandDataStore.edit { it[Keys.AUTO_HIDE_PLAYER] = enabled }
+    }
+
+    suspend fun updateAutoHideLandscape(enabled: Boolean) {
+        context.islandDataStore.edit { it[Keys.AUTO_HIDE_LANDSCAPE] = enabled }
+    }
+
+    suspend fun updateHapticFeedback(enabled: Boolean) {
+        context.islandDataStore.edit { it[Keys.HAPTIC_FEEDBACK] = enabled }
+    }
+
+    suspend fun updateOtpAutoClearSeconds(seconds: Int) {
+        context.islandDataStore.edit { it[Keys.OTP_AUTO_CLEAR_SEC] = seconds.coerceIn(0, 180) }
+    }
+
+    suspend fun updateStandbyEnabled(enabled: Boolean) {
+        context.islandDataStore.edit { it[Keys.STANDBY_ENABLED] = enabled }
+    }
+
+    suspend fun updateDebugLogging(enabled: Boolean) {
+        context.islandDataStore.edit { it[Keys.DEBUG_LOGGING] = enabled }
+    }
+
+    suspend fun updateCutoutConfig(config: CutoutConfig) {
+        context.islandDataStore.edit { p ->
+            p[Keys.CUTOUT_PRESET] = config.preset.name
+            p[Keys.CUTOUT_X] = config.offsetXDp
+            p[Keys.CUTOUT_Y] = config.offsetYDp
+            p[Keys.CUTOUT_W] = config.widthDp
+            p[Keys.CUTOUT_H] = config.heightDp
+            p[Keys.CUTOUT_CORNER] = config.cornerRadiusDp
+            p[Keys.COMPANION_X] = config.companionXDp
+            p[Keys.COMPANION_Y] = config.companionYDp
+            p[Keys.ROTATION_DOCK] = config.rotationDockMode.name
+        }
+    }
+
+    suspend fun updateActivities(activities: EnabledActivities) {
+        context.islandDataStore.edit { p ->
+            p[Keys.ACT_CALLS] = activities.calls
+            p[Keys.ACT_OTP] = activities.otp
+            p[Keys.ACT_NOTIFICATIONS] = activities.notifications
+            p[Keys.ACT_MEDIA] = activities.mediaLyrics
+            p[Keys.ACT_TIMERS] = activities.timersAndProgress
+            p[Keys.ACT_CHARGING] = activities.chargingAndBattery
+            p[Keys.ACT_BLUETOOTH] = activities.bluetoothAudio
+        }
+    }
+
+    suspend fun toggleBlockedPackage(pkg: String) {
+        context.islandDataStore.edit { p ->
+            val current = p[Keys.BLOCKED_NOTIF_PKGS] ?: emptySet()
+            p[Keys.BLOCKED_NOTIF_PKGS] = if (pkg in current) current - pkg else current + pkg
+        }
+    }
+
+    suspend fun resetOnboarding() {
+        context.islandDataStore.edit { it[Keys.ONBOARDING_COMPLETED] = false }
+    }
+}

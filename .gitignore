@@ -1,0 +1,22 @@
+# Gradle & build artifacts
+.gradle/
+build/
+**/build/
+local.properties
+.idea/
+*.iml
+
+# Keystores & credentials (NEVER commit!)
+*.p12
+*.jks
+*.keystore
+*signing-credentials*
+keystore.properties
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.swp
+*.log
+captures/
+.cxx/

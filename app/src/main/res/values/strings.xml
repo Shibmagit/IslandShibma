@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Shibma Island</string>
+    <string name="notification_listener_label">Shibma Island Notifications &amp; Media</string>
+    <string name="service_channel_name">Island Overlay Service</string>
+    <string name="service_channel_description">Keeps the Shibma Island overlay ready when active and idle-sleeps when nothing is playing.</string>
+    <string name="service_notification_title">Shibma Island is active</string>
+    <string name="service_notification_text_idle">Sleeping until media, calls, or alerts arrive</string>
+    <string name="service_notification_text_companion">Companion Mode active</string>
+    <string name="service_notification_text_full">Full Island Mode active</string>
+    <string name="action_stop">Stop</string>
+    <string name="action_open">Open</string>
+    <string name="action_standby">Standby</string>
+</resources>

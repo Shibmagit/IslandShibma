@@ -1,0 +1,171 @@
+package com.shibma.island
+
+import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.lifecycleScope
+import com.shibma.island.core.DiagnosticsLog
+import com.shibma.island.core.IslandSettings
+import com.shibma.island.core.ThemeStyle
+import com.shibma.island.lyrics.LrcParser
+import com.shibma.island.lyrics.TrackMatcher
+import com.shibma.island.overlay.IslandOverlayService
+import com.shibma.island.ui.HomeSettingsScreen
+import com.shibma.island.ui.OnboardingScreen
+import com.shibma.island.ui.theme.ShibmaIslandTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class MainActivity : ComponentActivity() {
+
+    private val requestPostNotifLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* reflected on resume */ }
+
+    private val requestBtLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* reflected on resume */ }
+
+    private val importLrcLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            importLyricsFromUri(uri)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        val prefs = IslandApplication.instance.preferences
+
+        setContent {
+            val settings by prefs.settingsFlow.collectAsState(initial = IslandSettings())
+            var previewTheme by remember { mutableStateOf<ThemeStyle?>(null) }
+            val scope = rememberCoroutineScope()
+
+            val effectiveTheme = if (!settings.onboardingCompleted && previewTheme != null) {
+                previewTheme!!
+            } else settings.themeStyle
+
+            ShibmaIslandTheme(themeStyle = effectiveTheme) {
+                if (!settings.onboardingCompleted) {
+                    OnboardingScreen(
+                        onThemePreview = { previewTheme = it },
+                        onFinish = { mode, preset, theme ->
+                            scope.launch {
+                                prefs.completeOnboarding(mode, preset, theme)
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    requestPostNotifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                            }
+                        }
+                    )
+                } else {
+                    HomeSettingsScreen(
+                        settings = settings,
+                        preferences = prefs,
+                        onStartStopService = { shouldStart ->
+                            if (shouldStart) {
+                                if (!Settings.canDrawOverlays(this)) {
+                                    openOverlayPermission()
+                                    Toast.makeText(
+                                        this,
+                                        "Grant Display Over Other Apps first",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                } else {
+                                    scope.launch { prefs.updateServiceEnabled(true) }
+                                    IslandOverlayService.start(this)
+                                }
+                            } else {
+                                scope.launch { prefs.updateServiceEnabled(false) }
+                                IslandOverlayService.stop(this)
+                            }
+                        },
+                        onRequestPostNotifications = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                requestPostNotifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                        },
+                        onRequestBluetooth = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                requestBtLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                            }
+                        },
+                        onImportLrc = {
+                            importLrcLauncher.launch(arrayOf("text/*", "application/octet-stream"))
+                        },
+                        onCheckUpdates = {
+                            val url = "https://github.com/Shibmagit/IslandShibma/releases/latest"
+                            runCatching {
+                                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                            }
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    private fun openOverlayPermission() {
+        runCatching {
+            startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:$packageName")
+                )
+            )
+        }
+    }
+
+    private fun importLyricsFromUri(uri: Uri) {
+        lifecycleScope.launch {
+            val imported = withContext(Dispatchers.IO) {
+                runCatching {
+                    val content = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                        ?: return@runCatching null
+                    val rawName = uri.lastPathSegment
+                        ?.substringAfterLast('/')
+                        ?.substringBeforeLast('.')
+                        ?.trim()
+                        .orEmpty()
+                    val parts = rawName.split(" - ", limit = 2)
+                    val artist = if (parts.size == 2) parts[0].trim() else ""
+                    val title = if (parts.size == 2) parts[1].trim() else rawName.ifBlank { "Imported Track" }
+                    val trackKey = TrackMatcher.buildTrackKey(title, artist)
+                    val parsed = LrcParser.parse(content, trackKey, title, artist, "Imported File")
+                    if (parsed.lines.isEmpty()) return@runCatching null
+                    IslandApplication.instance.lyricsCache.put(parsed)
+                    parsed
+                }.getOrNull()
+            }
+            if (imported != null) {
+                DiagnosticsLog.log("Lyrics", "Imported '${imported.title}' (${imported.lines.size} lines)")
+                Toast.makeText(
+                    this@MainActivity,
+                    "Imported ${imported.lines.size} lines for '${imported.title}'",
+                    Toast.LENGTH_SHORT
+                ).show()
+            } else {
+                Toast.makeText(this@MainActivity, "Could not parse lyrics file", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+}
