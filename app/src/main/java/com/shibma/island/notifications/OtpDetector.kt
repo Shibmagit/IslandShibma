@@ -17,7 +17,7 @@ object OtpDetector {
         RegexOption.IGNORE_CASE
     )
 
-    private val CODE_CANDIDATE = Regex("""(?<![A-Za-z0-9/.\-+])(\d{4,8})(?![A-Za-z0-9/.\-])""")
+    private val CODE_CANDIDATE = Regex("""(?<![A-Za-z0-9/.\-+])(\d{4,8})(?!(?:[A-Za-z0-9/\-]|(?:\.\d)))""")
     private val HYPHENATED_CODE = Regex("""\b(\d{3})-(\d{3})\b""")
     private val YEAR_REGEX = Regex("""^(19|20)\d{2}$""")
 

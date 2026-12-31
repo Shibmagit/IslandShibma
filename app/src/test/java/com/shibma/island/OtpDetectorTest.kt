@@ -28,5 +28,6 @@ class OtpDetectorTest {
     @Test
     fun ignoresCurrencyNearKeyword() {
         assertNull(OtpDetector.extractOtp("Verify Payment", "Confirm ₹2500 charge on your card"))
+        assertNull(OtpDetector.extractOtp("Verify", "Amount 4829.13 is your security balance"))
     }
 }
