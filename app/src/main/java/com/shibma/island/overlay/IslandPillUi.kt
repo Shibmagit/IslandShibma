@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -151,6 +152,7 @@ fun IslandPillOverlay(
     powerSaveMode: Boolean,
     cameraGapDp: Float,
     cameraSafeTopDp: Float,
+    fixedSurfaceActive: Boolean = false,
     progressMsFlow: StateFlow<Long> = FallbackProgressFlow,
     callbacks: IslandCallbacks
 ) {
@@ -235,16 +237,16 @@ fun IslandPillOverlay(
         val baseCard = when (active) {
             is IslandActivity.MediaAndLyrics -> {
                 val hasLyrics = !active.lyrics?.lines.isNullOrEmpty()
-                if (hasLyrics) 296.dp else 156.dp
+                if (hasLyrics) 288.dp else 156.dp
             }
             is IslandActivity.NotificationAlert -> {
                 val hasReply = active.actions.any { it.hasRemoteInput }
-                if (hasReply) 196.dp else 126.dp
+                if (hasReply) 196.dp else 132.dp
             }
-            is IslandActivity.IncomingCall -> 128.dp
-            is IslandActivity.OngoingCall -> 114.dp
-            is IslandActivity.OtpAlert -> 124.dp
-            else -> 112.dp
+            is IslandActivity.IncomingCall -> 132.dp
+            is IslandActivity.OngoingCall -> 118.dp
+            is IslandActivity.OtpAlert -> 128.dp
+            else -> 116.dp
         }
         baseCard + if (settings.islandMode == IslandMode.FULL_ISLAND) (topPaddingForCamera - 10.dp).coerceAtLeast(0.dp) else 0.dp
     } else {
@@ -253,9 +255,12 @@ fun IslandPillOverlay(
 
     val targetCorner: Dp = if (expanded) 28.dp else (targetH / 2f).coerceAtMost(settings.cutoutConfig.cornerRadiusDp.dp)
 
-    val morphSpec = spring<Dp>(
-        dampingRatio = 0.80f,
-        stiffness = Spring.StiffnessMedium * 1.5f
+    // Critically-damped silky easing (NO overshoot bouncing / shutter-door stutter!)
+    val expandCurve = remember { CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f) }
+    val collapseCurve = remember { CubicBezierEasing(0.4f, 0.0f, 0.2f, 1.0f) }
+    val morphSpec = tween<Dp>(
+        durationMillis = if (expanded) 230 else 185,
+        easing = if (expanded) expandCurve else collapseCurve
     )
     val animW by animateDpAsState(targetW, morphSpec, label = "island_w")
     val animH by animateDpAsState(targetH, morphSpec, label = "island_h")
@@ -423,6 +428,10 @@ fun IslandPillOverlay(
         }
     } else Modifier
 
+    Box(
+        modifier = if (fixedSurfaceActive) Modifier.fillMaxSize() else Modifier,
+        contentAlignment = Alignment.TopCenter
+    ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.graphicsLayer {
@@ -547,6 +556,7 @@ fun IslandPillOverlay(
                 }
             }
         }
+    }
     }
 }
 
@@ -754,26 +764,26 @@ private fun ExpandedMediaLyricsCard(
         }
     }
 
-    // Lyrics section 100% derived from the selected theme's IslandGlassPalette!
+    // Lightweight 4-line lyric window (NO LazyColumn SubcomposeLayout stalls during background expand!)
     if (lyrics != null && lyrics.lines.isNotEmpty()) {
-        val listState = rememberLazyListState()
-        LaunchedEffect(media.activeLineIndex) {
-            if (media.activeLineIndex >= 0) {
-                runCatching { listState.animateScrollToItem((media.activeLineIndex - 1).coerceAtLeast(0)) }
-            }
-        }
-        LazyColumn(
-            state = listState,
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+        val activeIdx = media.activeLineIndex.coerceAtLeast(0).coerceAtMost(lyrics.lines.lastIndex)
+        val startIdx = (activeIdx - 1).coerceAtLeast(0)
+        val endIdx = (startIdx + 3).coerceAtMost(lyrics.lines.lastIndex)
+        val windowStart = (endIdx - 3).coerceAtLeast(0)
+        val visibleRange = windowStart..endIdx
+
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 90.dp, max = 118.dp)
+                .heightIn(min = 90.dp, max = 114.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .background(palette.lyricsPanelBg)
-                .border(0.6.dp, palette.pillBorder.copy(alpha = 0.5f), RoundedCornerShape(16.dp)),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+                .border(0.6.dp, palette.pillBorder.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
         ) {
-            itemsIndexed(lyrics.lines, key = { i, line -> "${i}_${line.timestampMs}" }) { idx, line ->
+            for (idx in visibleRange) {
+                val line = lyrics.lines[idx]
                 val isActive = idx == media.activeLineIndex
                 Box(
                     modifier = Modifier
@@ -787,15 +797,16 @@ private fun ExpandedMediaLyricsCard(
                         ) {
                             callbacks.onSeekTo((line.timestampMs - lyrics.offsetMs - media.lyricOffsetMs).coerceAtLeast(0L))
                         }
-                        .padding(horizontal = 6.dp, vertical = 3.dp)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
                     Text(
                         text = line.text,
-                        color = if (isActive) palette.pillText else palette.pillSubtext.copy(alpha = 0.55f),
+                        color = if (isActive) palette.pillText else palette.pillSubtext.copy(alpha = 0.56f),
                         fontSize = if (isActive) 13.sp else 11.5.sp,
                         fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
                         fontFamily = fontFamily,
-                        maxLines = 2
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

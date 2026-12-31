@@ -120,6 +120,9 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
     private var layoutParams: WindowManager.LayoutParams? = null
     private var detectedCutout: CutoutRect? = null
     private var lastInsetSignature: String = ""
+    private val _isWindowFixedExpanded = MutableStateFlow(false)
+    private var isWindowFixedExpanded = false
+    private var collapseShrinkJob: Job? = null
 
     private var lyricsFetchJob: Job? = null
     private var lyricsTickJob: Job? = null
@@ -191,6 +194,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
     override fun onDestroy() {
         super.onDestroy()
         _isRunning.value = false
+        collapseShrinkJob?.cancel()
         detachOverlay()
         previewTickJob?.cancel()
         lyricsFetchJob?.cancel()
@@ -467,8 +471,83 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
             return
         }
         ensureOverlayAttached()
-        updateWindowFlags(finalState.isExpanded)
-        applyPos()
+        if (finalState.isExpanded) {
+            setWindowExpandedSurface(true, finalState.active)
+        } else if (!isWindowFixedExpanded) {
+            updateWindowFlags(false)
+            applyPos()
+        }
+    }
+
+    private fun computeFixedExpandedSizePx(activity: IslandActivity): Pair<Int, Int> {
+        val dens = resources.displayMetrics.density.coerceAtLeast(0.5f)
+        val screenW = screenWidthPx()
+        val widthPx = (screenW - (16f * dens).toInt()).coerceIn((288f * dens).toInt(), (400f * dens).toInt())
+        val cutout = detectedCutout ?: externalCutoutHint
+        val safeTopDp = if (cutout != null && CutoutMath.isValidTopCutout(cutout, screenW)) {
+            (cutout.bottom / dens) + 8f
+        } else 42f
+        val extraTop = if (currentSettings.islandMode == IslandMode.FULL_ISLAND) {
+            (safeTopDp.coerceIn(28f, 52f) - 10f).coerceAtLeast(0f)
+        } else 0f
+        val baseCardDp = when (activity) {
+            is IslandActivity.MediaAndLyrics -> {
+                if (!activity.lyrics?.lines.isNullOrEmpty()) 288f else 156f
+            }
+            is IslandActivity.NotificationAlert -> {
+                if (activity.actions.any { it.hasRemoteInput }) 196f else 132f
+            }
+            is IslandActivity.IncomingCall -> 132f
+            is IslandActivity.OngoingCall -> 118f
+            is IslandActivity.OtpAlert -> 128f
+            else -> 116f
+        }
+        // Small headroom so shadows never clip, ZERO relayoutWindow() during animation!
+        val heightPx = ((baseCardDp + extraTop + 12f) * dens).toInt()
+        return widthPx to heightPx
+    }
+
+    /**
+     * Switches the WindowManager surface ONCE between:
+     * - Fixed pixel (expandedW x expandedH) before expand starts (0 relayoutWindow IPCs during animation!)
+     * - WRAP_CONTENT after collapse animation completes (0 blocked touches while idle/collapsed!)
+     */
+    private fun setWindowExpandedSurface(expanded: Boolean, activity: IslandActivity = _islandState.value.active) {
+        val v = overlayView ?: return
+        val p = layoutParams ?: return
+        val wm = activeWindowManager ?: return
+        val dens = resources.displayMetrics.density
+        val screenW = screenWidthPx()
+        val nextFlags = buildWindowFlags(expanded)
+
+        if (expanded) {
+            val (wPx, hPx) = computeFixedExpandedSizePx(activity)
+            val nx = ((screenW - wPx) / 2).coerceAtLeast(0)
+            val ny = computeTargetY(dens)
+            val changed = !isWindowFixedExpanded || p.width != wPx || p.height != hPx || p.x != nx || p.y != ny || p.flags != nextFlags
+            isWindowFixedExpanded = true
+            _isWindowFixedExpanded.value = true
+            if (changed) {
+                p.width = wPx
+                p.height = hPx
+                p.x = nx
+                p.y = ny
+                p.flags = nextFlags
+                runCatching { wm.updateViewLayout(v, p) }
+            }
+        } else {
+            isWindowFixedExpanded = false
+            _isWindowFixedExpanded.value = false
+            val wrap = WindowManager.LayoutParams.WRAP_CONTENT
+            val changed = p.width != wrap || p.height != wrap || p.flags != nextFlags
+            p.width = wrap
+            p.height = wrap
+            p.flags = nextFlags
+            if (changed) {
+                runCatching { wm.updateViewLayout(v, p) }
+            }
+            v.post { applyPos() }
+        }
     }
 
     private fun resolveHost(): Pair<Context, Pair<WindowManager, Int>> {
@@ -543,13 +622,14 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
                 }
                 insets
             }
-            // Whenever animated pill width changes, re-center atomically (exact Islandify trick — zero jank!)
+            // Re-center ONLY while resting collapsed — NEVER fight a fixed expanded animation surface!
             addOnLayoutChangeListener { _, l, _, r, _, ol, _, or, _ ->
-                if (r - l != or - ol) post { applyPos() }
+                if (!isWindowFixedExpanded && r - l != or - ol) post { applyPos() }
             }
             setContent {
                 val uiState by islandState.collectAsState()
                 val uiSettings by _settingsFlow.collectAsState()
+                val fixedSurface by _isWindowFixedExpanded.collectAsState()
                 val dens = resources.displayMetrics.density.coerceAtLeast(0.5f)
                 val sw = screenWidthPx()
                 val cutout = detectedCutout ?: externalCutoutHint
@@ -564,6 +644,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
                     powerSaveMode = BatteryGuard.isPowerSaveMode(this@IslandOverlayService),
                     cameraGapDp = gapDp,
                     cameraSafeTopDp = safeTopDp,
+                    fixedSurfaceActive = fixedSurface,
                     progressMsFlow = playbackProgressMs,
                     callbacks = callbacks
                 )
@@ -602,7 +683,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
         val v = overlayView ?: return
         val p = layoutParams ?: return
         val wm = activeWindowManager ?: return
-        if (v.width <= 0) return
+        if (isWindowFixedExpanded || v.width <= 0) return
 
         val density = resources.displayMetrics.density
         val cfg = currentSettings.cutoutConfig
@@ -633,6 +714,9 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
     }
 
     private fun detachOverlay() {
+        collapseShrinkJob?.cancel()
+        isWindowFixedExpanded = false
+        _isWindowFixedExpanded.value = false
         val v = overlayView ?: return
         runCatching { activeWindowManager?.removeViewImmediate(v) }
         overlayView = null
@@ -644,6 +728,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
 
     private fun buildWindowFlags(isExpanded: Boolean): Int {
         var flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
         if (!inputFocusRequested) {
             flags = flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
@@ -675,16 +760,38 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
             performHaptic()
             val cur = _islandState.value
             val expanding = !cur.isExpanded
-            if (!expanding) inputFocusRequested = false
-            _islandState.value = cur.copy(isExpanded = expanding)
-            updateWindowFlags(expanding)
-            if (expanding) restartLyricsTicker()
+            collapseShrinkJob?.cancel()
+            if (expanding) {
+                // Pre-allocate the fixed SurfaceFlinger buffer ONCE, wait 1 frame, then animate cleanly on GPU!
+                setWindowExpandedSurface(true, cur.active)
+                serviceScope.launch {
+                    delay(16L)
+                    _islandState.value = _islandState.value.copy(isExpanded = true)
+                    restartLyricsTicker()
+                }
+            } else {
+                inputFocusRequested = false
+                _islandState.value = cur.copy(isExpanded = false)
+                // Shrink surface ONCE *after* the 190ms fluid collapse animation finishes!
+                collapseShrinkJob = serviceScope.launch {
+                    delay(210L)
+                    if (!_islandState.value.isExpanded) {
+                        setWindowExpandedSurface(false)
+                    }
+                }
+            }
         },
         onCollapse = {
             performHaptic()
+            collapseShrinkJob?.cancel()
             inputFocusRequested = false
             _islandState.value = _islandState.value.copy(isExpanded = false)
-            updateWindowFlags(false)
+            collapseShrinkJob = serviceScope.launch {
+                delay(210L)
+                if (!_islandState.value.isExpanded) {
+                    setWindowExpandedSurface(false)
+                }
+            }
         },
         onCycleNext = {
             performHaptic()
@@ -706,6 +813,9 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
         },
         onDismiss = { id ->
             performHaptic()
+            collapseShrinkJob?.cancel()
+            isWindowFixedExpanded = false
+            _isWindowFixedExpanded.value = false
             inputFocusRequested = false
             applyOverlayState(priorityQueue.dismiss(id))
             DiagnosticsLog.log("Gesture", "Hidden/dismissed island: $id")
