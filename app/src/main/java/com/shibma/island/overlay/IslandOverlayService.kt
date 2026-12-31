@@ -2,9 +2,7 @@ package com.shibma.island.overlay
 
 import android.app.ActivityOptions
 import android.app.Notification
-import android.app.ActivityOptions
 import android.app.NotificationChannel
-import android.app.ActivityOptions
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.RemoteInput
