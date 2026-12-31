@@ -322,20 +322,19 @@ private fun HomeTab(
             }
         }
 
-        // Test Triggers
+        // Test Triggers (2 neat rows — zero clipping!)
         GlassCard {
             Text("Live Test Triggers", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                PreviewChip("Lyrics") { IslandOverlayService.preview(context, "lyrics") }
-                PreviewChip("OTP") { IslandOverlayService.preview(context, "otp") }
-                PreviewChip("Alert") { IslandOverlayService.preview(context, "notification") }
-                PreviewChip("Call") { IslandOverlayService.preview(context, "call") }
-                PreviewChip("Charging") { IslandOverlayService.preview(context, "charging") }
-                PreviewChip("Bluetooth") { IslandOverlayService.preview(context, "bluetooth") }
-                PreviewChip("Timer") { IslandOverlayService.preview(context, "timer") }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                PreviewChip("Lyrics", Modifier.weight(1f)) { IslandOverlayService.preview(context, "lyrics") }
+                PreviewChip("OTP", Modifier.weight(1f)) { IslandOverlayService.preview(context, "otp") }
+                PreviewChip("Alert", Modifier.weight(1f)) { IslandOverlayService.preview(context, "notification") }
+                PreviewChip("Call", Modifier.weight(1f)) { IslandOverlayService.preview(context, "call") }
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                PreviewChip("Charging", Modifier.weight(1f)) { IslandOverlayService.preview(context, "charging") }
+                PreviewChip("Bluetooth", Modifier.weight(1f)) { IslandOverlayService.preview(context, "bluetooth") }
+                PreviewChip("Timer", Modifier.weight(1f)) { IslandOverlayService.preview(context, "timer") }
             }
         }
 
@@ -417,7 +416,7 @@ private fun IslandConfigTab(
         GlassCard {
             Text("Optical Glass & Color Tuning", fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp)
             SlimGlassSlider(
-                label = "Refraction / Corner Bend",
+                label = "Preview Refraction / Rim Bend",
                 value = settings.glassRefraction,
                 range = 0f..1.8f,
                 valueText = "${"%.2f".format(settings.glassRefraction)}x",
@@ -426,23 +425,19 @@ private fun IslandConfigTab(
                 scope.launch { preferences.updateGlassOptics(settings.glassOpacity, it, settings.glassBlurRadius) }
             }
             SlimGlassSlider(
-                label = "Backdrop Blur Radius",
-                value = settings.glassBlurRadius.toFloat(),
-                range = 0f..80f,
-                valueText = "${settings.glassBlurRadius} px",
-                step = 2f
-            ) {
-                scope.launch { preferences.updateGlassOptics(settings.glassOpacity, settings.glassRefraction, it.toInt()) }
-            }
-            SlimGlassSlider(
                 label = "Glass Opacity (Clear → Solid)",
                 value = settings.glassOpacity,
-                range = 0.18f..1f,
+                range = 0.25f..1f,
                 valueText = "${(settings.glassOpacity * 100).toInt()}%",
                 step = 0.02f
             ) {
                 scope.launch { preferences.updateGlassOptics(it, settings.glassRefraction, settings.glassBlurRadius) }
             }
+            Text(
+                "Live overlay uses crisp optical glass without FLAG_BLUR_BEHIND so your underlying screen is never blurred.",
+                fontSize = 10.5.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             if (settings.themeStyle == ThemeStyle.CUSTOM_SOLID_COLOR) {
                 Text("Custom Accent Color", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(
@@ -483,7 +478,12 @@ private fun IslandConfigTab(
             Button(
                 onClick = {
                     scope.launch {
-                        preferences.updateCutoutConfig(cfg.copy(preset = CutoutPreset.AUTO_DETECT, offsetXDp = 0f, offsetYDp = 0f))
+                        val resetCfg = if (settings.islandMode == IslandMode.COMPANION) {
+                            cfg.copy(companionXDp = 0f, companionYDp = 46f)
+                        } else {
+                            cfg.copy(preset = CutoutPreset.AUTO_DETECT, offsetXDp = 0f, offsetYDp = 0f)
+                        }
+                        preferences.updateCutoutConfig(resetCfg)
                         onSnapBehindCamera()
                     }
                 },
@@ -492,10 +492,10 @@ private fun IslandConfigTab(
             ) {
                 Icon(Icons.Rounded.CenterFocusStrong, null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Auto-Center Behind Camera")
+                Text(if (settings.islandMode == IslandMode.COMPANION) "Center Below Native Island" else "Auto-Center Behind Camera")
             }
             Text(
-                "Uses CENTER_HORIZONTAL hardware gravity + DisplayCutout.boundingRectTop so the pill stays locked dead-center around the camera lens at any lyric width.",
+                "Tip for OriginOS / Android 16: the OS draws status bar icons above overlay windows. Companion Mode docks cleanly right below your native Origin Island with zero overlap!",
                 fontSize = 11.5.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -872,14 +872,14 @@ private fun GlassCard(content: @Composable androidx.compose.foundation.layout.Co
 }
 
 @Composable
-private fun PreviewChip(label: String, onClick: () -> Unit) {
+private fun PreviewChip(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     OutlinedButton(
         onClick = onClick,
         shape = RoundedCornerShape(12.dp),
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-        modifier = Modifier.height(34.dp)
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+        modifier = modifier.height(34.dp)
     ) {
-        Text(label, fontSize = 11.5.sp, maxLines = 1)
+        Text(label, fontSize = 11.sp, maxLines = 1)
     }
 }
 

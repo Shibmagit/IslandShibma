@@ -24,7 +24,6 @@ import android.view.Gravity
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.Toast
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.ComposeView
@@ -56,8 +55,8 @@ import com.shibma.island.core.IslandSettings
 import com.shibma.island.core.IslandState
 import com.shibma.island.core.LyricsData
 import com.shibma.island.core.TrackInfo
-import com.shibma.island.lyrics.LyricsFetcher
 import com.shibma.island.lyrics.LrcParser
+import com.shibma.island.lyrics.LyricsFetcher
 import com.shibma.island.media.ForegroundAppMonitor
 import com.shibma.island.media.MediaTracker
 import com.shibma.island.notifications.IslandNotificationListener
@@ -66,7 +65,6 @@ import com.shibma.island.system.CutoutMath
 import com.shibma.island.system.CutoutRect
 import com.shibma.island.system.SystemEventMonitor
 import com.shibma.island.ui.StandbyLyricsActivity
-import com.shibma.island.ui.theme.glassPaletteFor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -80,14 +78,16 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * Core foreground overlay service for Shibma Island.
+ * Core foreground overlay service for Shibma Island (v0.3.0).
  *
- * Key architecture & smoothness fixes:
- * 1) Uses WindowMetrics.bounds (API 30+) + DisplayCutout.boundingRectTop (API 29+) + CENTER_HORIZONTAL
- *    gravity so the pill ALWAYS sits dead-center behind the punch-hole regardless of lyric length!
- * 2) Enables hardware SurfaceFlinger cross-window blur (FLAG_BLUR_BEHIND + blurBehindRadius) on API 31+.
- * 3) Decouples playbackProgressMs into its own StateFlow so expanding & playing never recomposes the card!
- * 4) TRUE Idle Detachment & Screen-Off Sleep for minimal battery drain.
+ * Critical fixes verified on iQOO Z10x 5G (OriginOS 6 / Android 16):
+ * 1) REMOVED FLAG_BLUR_BEHIND completely — fixes whole-screen blur soup!
+ * 2) ZERO teleporting / vibrating: removed local-coordinate Compose drag feedback loop and
+ *    recursive WindowInsets->post->applyOverlayState loop; all positioning is deterministic
+ *    using screen-space math + a strict drag guard.
+ * 3) Silky expand/collapse: WindowManager expands cleanly first, animates inside Compose at
+ *    TopCenter, and only shrinks back AFTER collapse animation completes (no sliver/jank!).
+ * 4) Preview timer resets `_playbackProgressMs` cleanly and loops smoothly with zero stale times.
  */
 class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner, ViewModelStoreOwner {
 
@@ -111,10 +111,14 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
     private val _settingsFlow = MutableStateFlow(IslandSettings())
     private var currentSettings = IslandSettings()
     private var inputFocusRequested = false
+    private var isCollapsingAnimation = false
+    private var collapseShrinkJob: Job? = null
+    private var previewTickJob: Job? = null
 
     private var overlayView: ComposeView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var detectedCutout: CutoutRect? = null
+    private var lastInsetSignature: String = ""
 
     private var lyricsFetchJob: Job? = null
     private var lyricsTickJob: Job? = null
@@ -124,8 +128,13 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
     private var activeLyrics: LyricsData? = null
     private var activeLyricsTrackKey: String? = null
     private var currentLyricsStatus: String = ""
-    private var dragAccumX = 0f
-    private var dragAccumY = 0f
+
+    // Raw-screen-space drag state (zero feedback loop!)
+    private var dragStartRawX = 0f
+    private var dragStartRawY = 0f
+    private var dragStartOffsetXDp = 0f
+    private var dragStartOffsetYDp = 0f
+    private var isUserDragging = false
 
     override fun onCreate() {
         super.onCreate()
@@ -146,7 +155,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
         startForegroundCompat()
 
         _isRunning.value = true
-        DiagnosticsLog.log("Service", "IslandOverlayService started")
+        DiagnosticsLog.log("Service", "IslandOverlayService v0.3.0 started")
 
         observeSettings()
         observeSystemEvents()
@@ -171,9 +180,12 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
                 triggerPreview(type)
             }
             ACTION_CUTOUT_UPDATED -> {
-                detectedCutout = externalCutoutHint
-                DiagnosticsLog.log("Cutout", "Synced cutout from Activity: $detectedCutout")
-                applyOverlayState(priorityQueue.snapshot())
+                val nextCutout = externalCutoutHint
+                if (nextCutout != detectedCutout) {
+                    detectedCutout = nextCutout
+                    DiagnosticsLog.log("Cutout", "Synced cutout from Activity: $detectedCutout")
+                    applyOverlayState(priorityQueue.snapshot())
+                }
             }
             ACTION_REFRESH_MEDIA -> mediaTracker.refreshActiveSessions()
         }
@@ -186,6 +198,8 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
         super.onDestroy()
         _isRunning.value = false
         detachOverlay()
+        collapseShrinkJob?.cancel()
+        previewTickJob?.cancel()
         lyricsFetchJob?.cancel()
         lyricsTickJob?.cancel()
         expirationJob?.cancel()
@@ -204,6 +218,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
     private fun observeSettings() {
         serviceScope.launch {
             IslandApplication.instance.preferences.settingsFlow.collect { settings ->
+                if (isUserDragging) return@collect
                 currentSettings = settings
                 _settingsFlow.value = settings
                 foregroundMonitor.startIfNeeded(
@@ -225,6 +240,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
                 if (!interactive) {
                     detachOverlay()
                     lyricsTickJob?.cancel()
+                    previewTickJob?.cancel()
                     foregroundMonitor.stop()
                 } else {
                     mediaTracker.refreshActiveSessions()
@@ -240,6 +256,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
 
         serviceScope.launch {
             systemMonitor.isLandscape.collect {
+                lastInsetSignature = ""
                 applyOverlayState(priorityQueue.snapshot())
             }
         }
@@ -302,6 +319,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
                     return@collect
                 }
 
+                previewTickJob?.cancel()
                 foregroundMonitor.startIfNeeded(
                     scope = serviceScope,
                     enabled = currentSettings.autoHideInPlayer && track.isPlaying && systemMonitor.isScreenInteractive.value
@@ -309,7 +327,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
 
                 val offset = IslandApplication.instance.offsetStore.getOffsetMs(track.trackKey)
                 val pos = track.currentPositionMs(SystemClock.elapsedRealtime())
-                _playbackProgressMs.value = pos
+                _playbackProgressMs.value = if (track.durationMs > 0L) pos.coerceIn(0L, track.durationMs) else pos
                 val sameLyrics = activeLyricsTrackKey == track.trackKey && activeLyrics != null
                 val lyrics = if (sameLyrics) activeLyrics else null
                 val lineIdx = lyrics?.activeLineIndex(pos, offset) ?: -1
@@ -393,13 +411,13 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
                 val curTrack = mediaTracker.currentTrack.value ?: break
                 if (!curTrack.isPlaying || !systemMonitor.isScreenInteractive.value) break
                 val offset = IslandApplication.instance.offsetStore.getOffsetMs(curTrack.trackKey)
-                val pos = curTrack.currentPositionMs(SystemClock.elapsedRealtime())
-                // Isolated progress update: ONLY the thin LinearProgressIndicator recomposes!
-                _playbackProgressMs.value = pos
+                val rawPos = curTrack.currentPositionMs(SystemClock.elapsedRealtime())
+                val clampedPos = if (curTrack.durationMs > 0L) rawPos.coerceIn(0L, curTrack.durationMs) else rawPos
+                _playbackProgressMs.value = clampedPos
 
-                val idx = lyrics.activeLineIndex(pos, offset)
+                val idx = lyrics.activeLineIndex(clampedPos, offset)
                 val currentMedia = _islandState.value.active as? IslandActivity.MediaAndLyrics
-                if (currentMedia != null && currentMedia.activeLineIndex != idx) {
+                if (currentMedia != null && currentMedia.id == "active_media" && currentMedia.activeLineIndex != idx) {
                     applyOverlayState(
                         priorityQueue.upsert(
                             currentMedia.copy(track = curTrack, lyrics = lyrics, activeLineIndex = idx, lyricOffsetMs = offset)
@@ -407,7 +425,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
                     )
                 }
 
-                val nextDelay = lyrics.nextLineDelayMs(pos, curTrack.playbackSpeed, offset)
+                val nextDelay = lyrics.nextLineDelayMs(clampedPos, curTrack.playbackSpeed, offset)
                 delay(
                     BatteryGuard.lyricsSleepDelayMs(
                         isExpanded = _islandState.value.isExpanded,
@@ -444,7 +462,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
             return true to "Landscape fullscreen"
         }
         val activeMedia = state.active as? IslandActivity.MediaAndLyrics
-        if (activeMedia != null && currentSettings.autoHideInPlayer) {
+        if (activeMedia != null && activeMedia.id == "active_media" && currentSettings.autoHideInPlayer) {
             val topPkg = foregroundMonitor.foregroundPackage.value
             if (topPkg != null && topPkg == activeMedia.track.packageName) {
                 return true to "Inside music player"
@@ -487,6 +505,8 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
         val density = resources.displayMetrics.density
         val activeCutout = detectedCutout ?: externalCutoutHint
 
+        val keepWideWindow = state.isExpanded || isCollapsingAnimation
+
         val placement = CutoutMath.computePlacement(
             mode = currentSettings.islandMode,
             config = currentSettings.cutoutConfig,
@@ -495,7 +515,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
             density = density,
             detectedCutout = activeCutout,
             isLandscape = systemMonitor.isLandscape.value,
-            isExpanded = state.isExpanded
+            isExpanded = keepWideWindow
         )
 
         if (placement.isHiddenByOrientation) {
@@ -503,23 +523,15 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
             return
         }
 
-        val palette = glassPaletteFor(
-            themeStyle = currentSettings.themeStyle,
-            systemDark = true,
-            customAccentArgb = currentSettings.customAccentArgb,
-            opacityOverride = currentSettings.glassOpacity,
-            refractionOverride = currentSettings.glassRefraction,
-            blurOverride = currentSettings.glassBlurRadius
-        )
-
-        val flags = buildWindowFlags(state.isExpanded, palette.blurRadiusPx > 0)
+        val flags = buildWindowFlags(keepWideWindow)
         val horizGravity = when {
             placement.useCenterGravity -> Gravity.CENTER_HORIZONTAL
             placement.useRightGravity -> Gravity.END
             else -> Gravity.START
         }
         val targetGravity = Gravity.TOP or horizGravity
-        val targetWidth = if (state.isExpanded) placement.widthPx else WindowManager.LayoutParams.WRAP_CONTENT
+        // Expanded window stays fixed at crisp width so the card smoothly springs at TopCenter with zero snap!
+        val targetWidth = if (keepWideWindow) placement.widthPx else WindowManager.LayoutParams.WRAP_CONTENT
 
         if (overlayView == null) {
             val params = WindowManager.LayoutParams(
@@ -539,9 +551,6 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
                     layoutInDisplayCutoutMode =
                         WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                 }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && palette.blurRadiusPx > 0) {
-                    blurBehindRadius = palette.blurRadiusPx
-                }
             }
 
             val composeView = ComposeView(this).apply {
@@ -550,13 +559,14 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
                 setViewTreeSavedStateRegistryOwner(this@IslandOverlayService)
                 setViewTreeViewModelStoreOwner(this@IslandOverlayService)
                 setOnApplyWindowInsetsListener { _, insets ->
+                    // Read cutout ONCE per unique signature — ZERO recursive oscillation loops!
                     val found = extractTopCutout(insets, screenW)
-                    if (found != null && found != detectedCutout) {
+                    val sig = "${screenW}x${screenH}:$found"
+                    if (found != null && sig != lastInsetSignature) {
+                        lastInsetSignature = sig
                         detectedCutout = found
                         externalCutoutHint = found
-                        DiagnosticsLog.log("Cutout", "Detected top cutout: $found")
-                        // Re-center immediately once real hardware cutout arrives!
-                        post { applyOverlayState(_islandState.value) }
+                        DiagnosticsLog.log("Cutout", "Locked top cutout once: $found")
                     }
                     insets
                 }
@@ -586,13 +596,11 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
             }
         } else {
             val params = layoutParams ?: return
-            val blurVal = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) palette.blurRadiusPx else 0
             val needsUpdate = params.width != targetWidth ||
                 params.gravity != targetGravity ||
                 params.x != placement.xPx ||
                 params.y != placement.yPx ||
-                params.flags != flags ||
-                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && params.blurBehindRadius != blurVal)
+                params.flags != flags
 
             if (needsUpdate) {
                 params.width = targetWidth
@@ -600,9 +608,6 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
                 params.x = placement.xPx
                 params.y = placement.yPx
                 params.flags = flags
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    params.blurBehindRadius = blurVal
-                }
                 runCatching { windowManager.updateViewLayout(overlayView, params) }
             }
         }
@@ -614,22 +619,24 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
         overlayView = null
         layoutParams = null
         inputFocusRequested = false
+        isCollapsingAnimation = false
+        collapseShrinkJob?.cancel()
         DiagnosticsLog.log("Overlay", "Detached overlay (zero idle overhead)")
     }
 
-    private fun buildWindowFlags(isExpanded: Boolean, wantBlur: Boolean): Int {
+    /**
+     * Clean overlay flags:
+     * - NO FLAG_BLUR_BEHIND (that blurred the ENTIRE phone screen on Android 12–16!).
+     * - NO FLAG_LAYOUT_NO_LIMITS (prevents weird OEM coordinate drift/overshoot).
+     */
+    private fun buildWindowFlags(isWide: Boolean): Int {
         var flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-        // Keep NOT_FOCUSABLE during expand/collapse to prevent synchronous InputMethod IPC lag!
         if (!inputFocusRequested) {
             flags = flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
         }
-        if (currentSettings.ghostTouchClickThrough && !isExpanded) {
+        if (currentSettings.ghostTouchClickThrough && !isWide) {
             flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-        }
-        if (wantBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
         }
         return flags
     }
@@ -651,11 +658,27 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
         onToggleExpand = {
             performHaptic()
             val cur = _islandState.value
-            val next = cur.copy(isExpanded = !cur.isExpanded)
-            if (!next.isExpanded) inputFocusRequested = false
-            _islandState.value = next
-            attachOrUpdateOverlay(next)
-            restartLyricsTicker()
+            val expanding = !cur.isExpanded
+            if (expanding) {
+                collapseShrinkJob?.cancel()
+                isCollapsingAnimation = false
+                val next = cur.copy(isExpanded = true)
+                // Expand window container first so the card springs smoothly at TopCenter!
+                attachOrUpdateOverlay(next)
+                _islandState.value = next
+                restartLyricsTicker()
+            } else {
+                inputFocusRequested = false
+                isCollapsingAnimation = true
+                _islandState.value = cur.copy(isExpanded = false)
+                // Keep wide window briefly while the shrink animation finishes, THEN shrink window cleanly!
+                collapseShrinkJob?.cancel()
+                collapseShrinkJob = serviceScope.launch {
+                    delay(210L)
+                    isCollapsingAnimation = false
+                    attachOrUpdateOverlay(_islandState.value)
+                }
+            }
         },
         onFocusNeeded = { needed ->
             if (inputFocusRequested != needed) {
@@ -666,31 +689,50 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
         onDismiss = { id ->
             performHaptic()
             inputFocusRequested = false
+            isCollapsingAnimation = false
+            collapseShrinkJob?.cancel()
             applyOverlayState(priorityQueue.dismiss(id))
         },
-        onDragDelta = { dxPx, dyPx ->
+        // Raw-screen-space drag: NEVER feeds back window movement into Compose local coordinates!
+        onRawDragStart = { rawX, rawY ->
+            isUserDragging = true
+            dragStartRawX = rawX
+            dragStartRawY = rawY
+            val cfg = currentSettings.cutoutConfig
+            if (currentSettings.islandMode == IslandMode.COMPANION) {
+                dragStartOffsetXDp = cfg.companionXDp
+                dragStartOffsetYDp = cfg.companionYDp
+            } else {
+                dragStartOffsetXDp = cfg.offsetXDp
+                dragStartOffsetYDp = cfg.offsetYDp
+            }
+        },
+        onRawDragMove = { rawX, rawY ->
+            if (!isUserDragging) return@IslandCallbacks
             val density = resources.displayMetrics.density.coerceAtLeast(0.5f)
-            dragAccumX += dxPx / density
-            dragAccumY += dyPx / density
+            val totalDxDp = (rawX - dragStartRawX) / density
+            val totalDyDp = (rawY - dragStartRawY) / density
             val cfg = currentSettings.cutoutConfig
             val updated = if (currentSettings.islandMode == IslandMode.COMPANION) {
                 cfg.copy(
-                    companionXDp = (cfg.companionXDp + dxPx / density).coerceIn(-180f, 180f),
-                    companionYDp = (cfg.companionYDp + dyPx / density).coerceIn(0f, 700f)
+                    companionXDp = (dragStartOffsetXDp + totalDxDp).coerceIn(-160f, 160f),
+                    companionYDp = (dragStartOffsetYDp + totalDyDp).coerceIn(0f, 650f)
                 )
             } else {
                 cfg.copy(
-                    offsetXDp = (cfg.offsetXDp + dxPx / density).coerceIn(-180f, 180f),
-                    offsetYDp = (cfg.offsetYDp + dyPx / density).coerceIn(-24f, 160f)
+                    offsetXDp = (dragStartOffsetXDp + totalDxDp).coerceIn(-160f, 160f),
+                    offsetYDp = (dragStartOffsetYDp + totalDyDp).coerceIn(0f, 160f)
                 )
             }
             currentSettings = currentSettings.copy(cutoutConfig = updated)
             _settingsFlow.value = currentSettings
             attachOrUpdateOverlay(_islandState.value)
-            if (kotlin.math.abs(dragAccumX) > 6f || kotlin.math.abs(dragAccumY) > 6f) {
-                dragAccumX = 0f
-                dragAccumY = 0f
-                serviceScope.launch { IslandApplication.instance.preferences.updateCutoutConfig(updated) }
+        },
+        onRawDragEnd = {
+            if (isUserDragging) {
+                isUserDragging = false
+                val snapshotCfg = currentSettings.cutoutConfig
+                serviceScope.launch { IslandApplication.instance.preferences.updateCutoutConfig(snapshotCfg) }
             }
         },
         onCopyOtp = { code, autoClearSec ->
@@ -721,7 +763,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
                 val nextOffset = store.getOffsetMs(trackKey) + deltaMs
                 store.setOffsetMs(trackKey, nextOffset)
                 val cur = _islandState.value.active as? IslandActivity.MediaAndLyrics ?: return@launch
-                val pos = cur.track.currentPositionMs(SystemClock.elapsedRealtime())
+                val pos = _playbackProgressMs.value
                 val idx = cur.lyrics?.activeLineIndex(pos, nextOffset) ?: -1
                 applyOverlayState(priorityQueue.upsert(cur.copy(lyricOffsetMs = nextOffset, activeLineIndex = idx)))
             }
@@ -760,6 +802,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
     }
 
     private fun triggerPreview(type: String) {
+        previewTickJob?.cancel()
         when (type) {
             "otp" -> pushActivity(
                 IslandActivity.OtpAlert(
@@ -776,7 +819,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
                     packageName = packageName,
                     appName = "Messages",
                     title = "Alex",
-                    text = "Liquid Glass refraction looks unreal ✨",
+                    text = "Zero screen blur & silky smooth expand ✨",
                     isUrgent = true,
                     expiresAtMs = System.currentTimeMillis() + 10_000L
                 )
@@ -819,33 +862,53 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
             )
             else -> {
                 val sampleLrc = LrcParser.parse(
-                    "[00:00.00]Centered cleanly behind your camera\n[00:03.50]Real liquid glass optical refraction\n[00:07.00]Zero lag on expand & lyric changes\n[00:11.00]Shibma Island preview ✨",
+                    "[00:00.00]Crystal clear glass — zero screen blur\n[00:03.50]Smooth spring morphing from TopCenter\n[00:07.00]Locked cleanly with zero drift or jitter\n[00:11.00]Shibma Island v0.3.0 preview ✨",
                     trackKey = "preview|demo",
                     title = "Aurora Glass Demo",
                     artist = "Shibma Island",
                     source = "Preview"
                 )
+                val duration = 15_000L
+                val startPos = 3_500L
+                // Reset progress cleanly so stale real-song timestamps NEVER leak into preview!
+                _playbackProgressMs.value = startPos
+                val startElapsed = SystemClock.elapsedRealtime()
+                val baseTrack = TrackInfo(
+                    trackKey = "preview|demo",
+                    title = "Aurora Glass Demo",
+                    artist = "Shibma Island",
+                    album = "Preview",
+                    packageName = packageName,
+                    durationMs = duration,
+                    positionMs = startPos,
+                    positionUpdateTimeMs = startElapsed,
+                    playbackSpeed = 1f,
+                    isPlaying = true,
+                    dominantColorArgb = 0xFF2DD4BF.toInt()
+                )
                 pushActivity(
                     IslandActivity.MediaAndLyrics(
                         id = "preview_media",
-                        track = TrackInfo(
-                            trackKey = "preview|demo",
-                            title = "Aurora Glass Demo",
-                            artist = "Shibma Island",
-                            album = "Preview",
-                            packageName = packageName,
-                            durationMs = 15_000L,
-                            positionMs = 3_600L,
-                            positionUpdateTimeMs = SystemClock.elapsedRealtime(),
-                            playbackSpeed = 1f,
-                            isPlaying = true,
-                            dominantColorArgb = 0xFF2DD4BF.toInt()
-                        ),
+                        track = baseTrack,
                         lyrics = sampleLrc,
-                        activeLineIndex = 1,
-                        expiresAtMs = System.currentTimeMillis() + 14_000L
+                        activeLineIndex = sampleLrc.activeLineIndex(startPos),
+                        expiresAtMs = System.currentTimeMillis() + 16_000L
                     )
                 )
+                previewTickJob = serviceScope.launch {
+                    var pos = startPos
+                    while (isActive && pos < duration) {
+                        delay(300L)
+                        pos = (pos + 300L).coerceAtMost(duration)
+                        _playbackProgressMs.value = pos
+                        val cur = _islandState.value.active as? IslandActivity.MediaAndLyrics ?: break
+                        if (cur.id != "preview_media") break
+                        val idx = sampleLrc.activeLineIndex(pos)
+                        if (idx != cur.activeLineIndex) {
+                            applyOverlayState(priorityQueue.upsert(cur.copy(activeLineIndex = idx)))
+                        }
+                    }
+                }
             }
         }
     }
@@ -945,6 +1008,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
         }
 
         fun syncCutout(context: Context, cutout: CutoutRect?) {
+            if (cutout == externalCutoutHint) return
             externalCutoutHint = cutout
             if (_isRunning.value) {
                 context.startService(Intent(context, IslandOverlayService::class.java).setAction(ACTION_CUTOUT_UPDATED))

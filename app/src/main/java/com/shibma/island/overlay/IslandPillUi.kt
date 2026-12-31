@@ -2,6 +2,8 @@ package com.shibma.island.overlay
 
 import android.graphics.Bitmap
 import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -23,18 +25,14 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -75,23 +73,28 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -106,11 +109,14 @@ import com.shibma.island.ui.theme.glassPaletteFor
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlin.math.hypot
 
 data class IslandCallbacks(
     val onToggleExpand: () -> Unit,
     val onDismiss: (String) -> Unit,
-    val onDragDelta: (Float, Float) -> Unit,
+    val onRawDragStart: (Float, Float) -> Unit,
+    val onRawDragMove: (Float, Float) -> Unit,
+    val onRawDragEnd: () -> Unit,
     val onCopyOtp: (String, Int) -> Unit,
     val onPlayPause: () -> Unit,
     val onSkipNext: () -> Unit,
@@ -130,6 +136,7 @@ data class IslandCallbacks(
 
 private val FallbackProgressFlow = MutableStateFlow(0L)
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun IslandPillOverlay(
     state: IslandState,
@@ -141,8 +148,11 @@ fun IslandPillOverlay(
     val active = state.active
     if (active is IslandActivity.Idle) return
 
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val systemDark = isSystemInDarkTheme()
+    val touchSlop = remember(context) { ViewConfiguration.get(context).scaledTouchSlop.toFloat() }
+
     val palette = remember(
         settings.themeStyle,
         systemDark,
@@ -161,7 +171,12 @@ fun IslandPillOverlay(
         )
     }
 
-    val accentColor = remember(active.id, (active as? IslandActivity.MediaAndLyrics)?.track?.dominantColorArgb, settings.showExpandedAlbumTint, palette.accent) {
+    val accentColor = remember(
+        active.id,
+        (active as? IslandActivity.MediaAndLyrics)?.track?.dominantColorArgb,
+        settings.showExpandedAlbumTint,
+        palette.accent
+    ) {
         if (active is IslandActivity.MediaAndLyrics && settings.showExpandedAlbumTint && !palette.isGlyphDotted) {
             Color(active.track.dominantColorArgb)
         } else {
@@ -169,10 +184,7 @@ fun IslandPillOverlay(
         }
     }
 
-    val cornerDp = if (state.isExpanded) 28.dp else settings.cutoutConfig.cornerRadiusDp.dp
-    val shape = RoundedCornerShape(cornerDp)
-
-    // Reactive liquid shader clock + touch ripple (lightweight, pauses in power-save mode)
+    // Reactive liquid shader clock + touch ripple (smooth, low-power, pauses in battery saver)
     var touchPos by remember { mutableStateOf(Offset.Zero) }
     val rippleStrength = remember { Animatable(0f) }
 
@@ -186,118 +198,176 @@ fun IslandPillOverlay(
         ).value
     } else 0f
 
-    val dragModifier = if (!settings.positionLocked && !state.isExpanded && !settings.ghostTouchClickThrough) {
-        Modifier.pointerInput(settings.islandMode) {
-            detectDragGestures { change, dragAmount ->
-                change.consume()
-                callbacks.onDragDelta(dragAmount.x, dragAmount.y)
-            }
-        }
-    } else Modifier
+    // Raw-screen-space touch tracking (ZERO local-coordinate WindowManager oscillation!)
+    var downRawX by remember { mutableFloatStateOf(0f) }
+    var downRawY by remember { mutableFloatStateOf(0f) }
+    var isDragging by remember { mutableStateOf(false) }
 
-    val tapModifier = if (!settings.ghostTouchClickThrough) {
-        Modifier.pointerInput(active.id) {
-            detectTapGestures { offset ->
-                touchPos = offset
-                if (palette.useOpticalLiquidGlass && !powerSaveMode) {
-                    scope.launch {
-                        rippleStrength.snapTo(1f)
-                        rippleStrength.animateTo(0f, tween(520, easing = FastOutSlowInEasing))
-                    }
+    val gestureModifier = if (!settings.ghostTouchClickThrough && !state.isExpanded) {
+        Modifier.pointerInteropFilter { ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = ev.rawX
+                    downRawY = ev.rawY
+                    isDragging = false
+                    touchPos = Offset(ev.x, ev.y)
+                    true
                 }
-                callbacks.onToggleExpand()
+                MotionEvent.ACTION_MOVE -> {
+                    if (!settings.positionLocked) {
+                        val dist = hypot(ev.rawX - downRawX, ev.rawY - downRawY)
+                        if (!isDragging && dist >= touchSlop) {
+                            isDragging = true
+                            callbacks.onRawDragStart(downRawX, downRawY)
+                        }
+                        if (isDragging) {
+                            callbacks.onRawDragMove(ev.rawX, ev.rawY)
+                        }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (isDragging) {
+                        isDragging = false
+                        callbacks.onRawDragEnd()
+                    } else if (active is IslandActivity.OtpAlert) {
+                        // True 1-tap copy anywhere on the OTP pill — zero missed taps!
+                        callbacks.onCopyOtp(active.code, active.autoClearSeconds)
+                    } else {
+                        if (palette.useOpticalLiquidGlass && !powerSaveMode) {
+                            scope.launch {
+                                rippleStrength.snapTo(1f)
+                                rippleStrength.animateTo(0f, tween(480, easing = FastOutSlowInEasing))
+                            }
+                        }
+                        callbacks.onToggleExpand()
+                    }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    if (isDragging) {
+                        isDragging = false
+                        callbacks.onRawDragEnd()
+                    }
+                    true
+                }
+                else -> false
             }
         }
     } else Modifier
 
+    // TopCenter outer anchor guarantees zero top-left sliver during expand/collapse!
     Box(
-        modifier = Modifier
-            .then(dragModifier)
-            .then(tapModifier)
-            .shadow(
-                elevation = if (state.isExpanded) 18.dp else if (palette.useOpticalLiquidGlass) 10.dp else 4.dp,
-                shape = shape,
-                ambientColor = accentColor.copy(alpha = 0.25f),
-                spotColor = Color.Black.copy(alpha = 0.55f)
-            )
-            .clip(shape)
+        modifier = Modifier.fillMaxWidth(),
+        contentAlignment = Alignment.TopCenter
     ) {
-        // Layer 1: Background material — AGSL Optical Liquid Glass OR crisp phone-inspired solid/tinted shell
-        if (palette.useOpticalLiquidGlass) {
-            LiquidGlassSurfaceLayer(
-                modifier = Modifier.matchParentSize(),
-                cornerRadiusDp = cornerDp,
-                tintColor = if (settings.showExpandedAlbumTint && active is IslandActivity.MediaAndLyrics) {
-                    blendColor(palette.pillBackground, accentColor, if (palette.isDark) 0.22f else 0.14f)
+        AnimatedContent(
+            targetState = state.isExpanded to active.id,
+            contentAlignment = Alignment.TopCenter,
+            transitionSpec = {
+                val expand = targetState.first
+                if (expand) {
+                    (fadeIn(tween(150)) + scaleIn(
+                        initialScale = 0.86f,
+                        transformOrigin = TransformOrigin(0.5f, 0f),
+                        animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium)
+                    )) togetherWith fadeOut(tween(80))
                 } else {
-                    palette.pillBackground
-                },
-                accentColor = accentColor,
-                isDark = palette.isDark,
-                glassOpacity = palette.baseOpacity,
-                refractionStrength = palette.refractionStrength,
-                chromaStrength = palette.chromaStrength,
-                timeSeconds = shaderTime,
-                touchPos = touchPos,
-                touchStrength = rippleStrength.value
-            )
-        } else {
-            val solidColor = if (settings.showExpandedAlbumTint && active is IslandActivity.MediaAndLyrics && !palette.isGlyphDotted) {
-                blendColor(palette.pillBackground, accentColor, 0.10f)
-            } else {
-                palette.pillBackground
-            }
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(solidColor.copy(alpha = palette.baseOpacity))
-                    .border(
-                        width = palette.borderWidthDp.dp,
-                        color = if (active is IslandActivity.OtpAlert || active is IslandActivity.IncomingCall) {
-                            accentColor.copy(alpha = 0.78f)
-                        } else {
-                            palette.pillBorder
-                        },
-                        shape = shape
-                    )
-            )
-        }
-
-        // Layer 2: Signature bottom luminous accent line for OriginOS / Samsung One UI Now Bar
-        if (palette.bottomGlowAccent) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth(if (state.isExpanded) 0.65f else 0.45f)
-                    .height(2.dp)
-                    .clip(RoundedCornerShape(1.dp))
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(Color.Transparent, accentColor.copy(alpha = 0.88f), Color.Transparent)
+                    fadeIn(tween(110)) togetherWith (
+                        fadeOut(tween(130)) + scaleOut(
+                            targetScale = 0.86f,
+                            transformOrigin = TransformOrigin(0.5f, 0f),
+                            animationSpec = tween(150, easing = FastOutSlowInEasing)
                         )
                     )
-            )
-        }
+                }
+            },
+            label = "island_morph"
+        ) { (expanded, _) ->
+            val cornerDp = if (expanded) 26.dp else settings.cutoutConfig.cornerRadiusDp.dp
+            val shape = RoundedCornerShape(cornerDp)
 
-        // Layer 3: Foreground content — keyed ONLY on (isExpanded, activity.id) so lyric updates NEVER rebuild the card!
-        Box(
-            modifier = Modifier.padding(
-                horizontal = if (state.isExpanded) 16.dp else palette.compactHorizontalPaddingDp.dp,
-                vertical = if (state.isExpanded) 14.dp else 7.dp
-            )
-        ) {
-            AnimatedContent(
-                targetState = state.isExpanded to active.id,
-                transitionSpec = {
-                    (fadeIn(tween(140)) + scaleIn(initialScale = 0.94f, animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium))) togetherWith
-                        (fadeOut(tween(90)) + scaleOut(targetScale = 0.96f, animationSpec = tween(90)))
-                },
-                label = "island_morph"
-            ) { (expanded, _) ->
-                if (!expanded) {
-                    CollapsedContent(active, palette, accentColor, powerSaveMode, callbacks)
+            Box(
+                modifier = Modifier
+                    .then(if (!expanded) gestureModifier else Modifier)
+                    .shadow(
+                        elevation = if (expanded) 14.dp else 6.dp,
+                        shape = shape,
+                        ambientColor = accentColor.copy(alpha = 0.22f),
+                        spotColor = Color.Black.copy(alpha = 0.55f)
+                    )
+                    .clip(shape)
+                    .then(if (expanded) Modifier.fillMaxWidth() else Modifier)
+            ) {
+                // Layer 1: Optical AGSL Liquid Glass OR crisp solid/tinted phone-inspired shell (zero screen blur!)
+                if (palette.useOpticalLiquidGlass) {
+                    LiquidGlassSurfaceLayer(
+                        modifier = Modifier.matchParentSize(),
+                        cornerRadiusDp = cornerDp,
+                        tintColor = if (settings.showExpandedAlbumTint && active is IslandActivity.MediaAndLyrics) {
+                            blendColor(palette.pillBackground, accentColor, if (palette.isDark) 0.20f else 0.12f)
+                        } else {
+                            palette.pillBackground
+                        },
+                        accentColor = accentColor,
+                        isDark = palette.isDark,
+                        glassOpacity = (palette.baseOpacity).coerceAtLeast(if (expanded) 0.78f else 0.62f),
+                        refractionStrength = palette.refractionStrength,
+                        chromaStrength = palette.chromaStrength,
+                        timeSeconds = shaderTime,
+                        touchPos = touchPos,
+                        touchStrength = rippleStrength.value
+                    )
                 } else {
-                    ExpandedContent(active, palette, accentColor, progressMsFlow, callbacks)
+                    val solidColor = if (settings.showExpandedAlbumTint && active is IslandActivity.MediaAndLyrics && !palette.isGlyphDotted) {
+                        blendColor(palette.pillBackground, accentColor, 0.08f)
+                    } else {
+                        palette.pillBackground
+                    }
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .background(solidColor.copy(alpha = palette.baseOpacity))
+                            .border(
+                                width = palette.borderWidthDp.dp,
+                                color = if (active is IslandActivity.OtpAlert || active is IslandActivity.IncomingCall) {
+                                    accentColor.copy(alpha = 0.78f)
+                                } else {
+                                    palette.pillBorder
+                                },
+                                shape = shape
+                            )
+                    )
+                }
+
+                // Layer 2: Signature luminous bottom accent bar (OriginOS / Samsung Now Bar)
+                if (palette.bottomGlowAccent) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth(if (expanded) 0.62f else 0.44f)
+                            .height(2.dp)
+                            .clip(RoundedCornerShape(1.dp))
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(Color.Transparent, accentColor.copy(alpha = 0.90f), Color.Transparent)
+                                )
+                            )
+                    )
+                }
+
+                // Layer 3: Foreground content
+                Box(
+                    modifier = Modifier.padding(
+                        horizontal = if (expanded) 16.dp else palette.compactHorizontalPaddingDp.dp,
+                        vertical = if (expanded) 14.dp else 7.dp
+                    )
+                ) {
+                    if (!expanded) {
+                        CollapsedContent(active, palette, accentColor, powerSaveMode, callbacks)
+                    } else {
+                        ExpandedContent(active, palette, accentColor, progressMsFlow, callbacks)
+                    }
                 }
             }
         }
@@ -316,18 +386,17 @@ private fun CollapsedContent(
 
     Row(
         modifier = Modifier
-            .widthIn(min = 132.dp, max = 304.dp)
+            .widthIn(min = 138.dp, max = 296.dp)
             .heightIn(min = 24.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(9.dp)
     ) {
         when (activity) {
             is IslandActivity.MediaAndLyrics -> {
                 MiniAlbumArt(activity.track.albumArt, accent, sizeDp = 22)
                 val lyricLine = activity.lyrics?.lines?.getOrNull(activity.activeLineIndex)?.text
-                val displayText = lyricLine ?: activity.track.title
                 Text(
-                    text = displayText,
+                    text = lyricLine ?: activity.track.title,
                     color = palette.pillText,
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.Medium,
@@ -339,10 +408,7 @@ private fun CollapsedContent(
                 if (palette.isGlyphDotted) {
                     GlyphDotIndicator(isPlaying = activity.track.isPlaying && !powerSaveMode, color = accent)
                 } else {
-                    SoundWaveIndicator(
-                        isPlaying = activity.track.isPlaying && !powerSaveMode,
-                        color = accent
-                    )
+                    SoundWaveIndicator(isPlaying = activity.track.isPlaying && !powerSaveMode, color = accent)
                 }
             }
 
@@ -386,14 +452,13 @@ private fun CollapsedContent(
                     letterSpacing = 1.5.sp
                 )
                 Text(
-                    text = "Copy",
-                    color = if (palette.isDark) Color(0xFF04201C) else Color.White,
+                    text = "Tap to copy",
+                    color = if (palette.isDark) Color(0xFF041410) else Color.White,
                     fontSize = 10.5.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
                         .background(accent)
-                        .clickable { callbacks.onCopyOtp(activity.code, activity.autoClearSeconds) }
                         .padding(horizontal = 8.dp, vertical = 2.dp)
                 )
             }
@@ -502,7 +567,7 @@ private fun ExpandedMediaLyricsCard(
     val fontFamily = if (palette.isGlyphDotted) FontFamily.Monospace else FontFamily.SansSerif
 
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        MiniAlbumArt(track.albumArt, accent, sizeDp = 48, cornerDp = 12)
+        MiniAlbumArt(track.albumArt, accent, sizeDp = 46, cornerDp = 12)
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = track.title,
@@ -523,12 +588,11 @@ private fun ExpandedMediaLyricsCard(
             )
         }
         SoundWaveIndicator(isPlaying = track.isPlaying, color = accent)
-        IconButton(onClick = callbacks.onToggleExpand, modifier = Modifier.size(28.dp)) {
+        IconButton(onClick = callbacks.onToggleExpand, modifier = Modifier.size(30.dp)) {
             Icon(Icons.Rounded.Close, "Collapse", tint = palette.pillSubtext, modifier = Modifier.size(18.dp))
         }
     }
 
-    // Smooth, isolated synced lyrics container (scrolls gently without blocking expand animations!)
     if (lyrics != null && lyrics.lines.isNotEmpty()) {
         val listState = rememberLazyListState()
         LaunchedEffect(media.activeLineIndex) {
@@ -540,20 +604,20 @@ private fun ExpandedMediaLyricsCard(
         }
         LazyColumn(
             state = listState,
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 84.dp, max = 148.dp)
+                .heightIn(min = 82.dp, max = 140.dp)
                 .clip(RoundedCornerShape(16.dp))
-                .background(if (palette.isDark) Color(0x38000000) else Color(0x16000000)),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .background(if (palette.isDark) Color(0x45000000) else Color(0x18000000)),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             itemsIndexed(lyrics.lines, key = { i, line -> "${i}_${line.timestampMs}" }) { idx, line ->
                 val isActive = idx == media.activeLineIndex
                 Text(
                     text = line.text,
-                    color = if (isActive) palette.pillText else palette.pillSubtext.copy(alpha = 0.58f),
-                    fontSize = if (isActive) 14.sp else 12.sp,
+                    color = if (isActive) palette.pillText else palette.pillSubtext.copy(alpha = 0.55f),
+                    fontSize = if (isActive) 13.5.sp else 12.sp,
                     fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
                     fontFamily = fontFamily,
                     modifier = Modifier
@@ -566,7 +630,7 @@ private fun ExpandedMediaLyricsCard(
                         ) {
                             callbacks.onSeekTo((line.timestampMs - lyrics.offsetMs - media.lyricOffsetMs).coerceAtLeast(0L))
                         }
-                        .padding(vertical = 2.dp, horizontal = 4.dp)
+                        .padding(vertical = 2.dp, horizontal = 2.dp)
                 )
             }
         }
@@ -598,17 +662,19 @@ private fun ExpandedMediaLyricsCard(
         Text(media.lyricsStatus, color = palette.pillSubtext, fontSize = 12.sp)
     }
 
-    // Isolated progress bar: ONLY this tiny composable recomposes on playback tick!
+    // Isolated clamped progress bar (NEVER shows stale 4:56 / 0:15!)
     if (track.durationMs > 0L) {
         val currentPosMs by progressMsFlow.collectAsState()
-        val effectivePos = if (currentPosMs > 0L) currentPosMs else track.currentPositionMs(SystemClock.elapsedRealtime())
+        val fallbackPos = track.currentPositionMs(SystemClock.elapsedRealtime())
+        val effectivePos = (if (currentPosMs in 0L..track.durationMs) currentPosMs else fallbackPos)
+            .coerceIn(0L, track.durationMs)
         val progress = (effectivePos.toFloat() / track.durationMs).coerceIn(0f, 1f)
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             LinearProgressIndicator(
                 progress = { progress },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(3.5.dp)
+                    .height(3.dp)
                     .clip(RoundedCornerShape(2.dp)),
                 color = accent,
                 trackColor = palette.pillSubtext.copy(alpha = 0.24f)
@@ -723,9 +789,9 @@ private fun ExpandedOtpCard(
             colors = ButtonDefaults.buttonColors(containerColor = accent),
             shape = RoundedCornerShape(14.dp)
         ) {
-            Icon(Icons.Rounded.ContentCopy, null, tint = if (palette.isDark) Color(0xFF04201C) else Color.White, modifier = Modifier.size(16.dp))
+            Icon(Icons.Rounded.ContentCopy, null, tint = if (palette.isDark) Color(0xFF041410) else Color.White, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
-            Text("Copy", color = if (palette.isDark) Color(0xFF04201C) else Color.White, fontWeight = FontWeight.Bold)
+            Text("Copy", color = if (palette.isDark) Color(0xFF041410) else Color.White, fontWeight = FontWeight.Bold)
         }
     }
     Text(otp.messagePreview, color = palette.pillSubtext, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -800,7 +866,7 @@ private fun ExpandedNotificationCard(
 
 @Composable
 private fun DisposableEffectFocus(hasInput: Boolean, onFocusNeeded: (Boolean) -> Unit) {
-    androidx.compose.runtime.DisposableEffect(hasInput) {
+    DisposableEffect(hasInput) {
         if (hasInput) onFocusNeeded(true)
         onDispose { if (hasInput) onFocusNeeded(false) }
     }

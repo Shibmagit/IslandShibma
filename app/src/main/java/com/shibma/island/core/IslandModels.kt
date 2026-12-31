@@ -69,7 +69,7 @@ data class CutoutConfig(
     val widthDp: Float = 156f,
     val heightDp: Float = 36f,
     val cornerRadiusDp: Float = 24f,
-    val companionYDp: Float = 52f,
+    val companionYDp: Float = 46f,
     val companionXDp: Float = 0f,
     val rotationDockMode: RotationDockMode = RotationDockMode.AUTO_HIDE_LANDSCAPE
 )
