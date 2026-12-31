@@ -113,4 +113,13 @@ class CutoutMathTest {
         assertFalse(p.useCenterGravity)
         assertTrue(p.xPx < 100)
     }
+
+    @Test
+    fun computesCameraGapWithSafetyMargin() {
+        val iQooCutout = CutoutRect(left = 504, top = 18, right = 576, bottom = 90) // 72px = 24dp @ 3x
+        val gap = CutoutMath.computeCameraGapDp(iQooCutout, CutoutPreset.AUTO_DETECT, 3f, 40f, 1080)
+        assertEquals(36f, gap, 0.1f)
+        val dualGap = CutoutMath.computeCameraGapDp(null, CutoutPreset.DUAL_PILL, 3f, 40f, 1080)
+        assertEquals(84f, dualGap, 0.1f)
+    }
 }

@@ -11,4 +11,6 @@
     <string name="action_stop">Stop</string>
     <string name="action_open">Open</string>
     <string name="action_standby">Standby</string>
+    <string name="accessibility_service_label">Shibma Island Above Status Bar</string>
+    <string name="accessibility_service_description">Lets Shibma Island sit cleanly above status bar icons and receive taps around the camera punch-hole. Does not read any screen content or keystrokes.</string>
 </resources>

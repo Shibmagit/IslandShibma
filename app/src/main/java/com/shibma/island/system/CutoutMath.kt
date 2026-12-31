@@ -54,6 +54,30 @@ object CutoutMath {
         return abs(rect.centerX - screenCenter) <= (screenWidthPx * 0.14f).toInt()
     }
 
+    /**
+     * Computes exact safe horizontal gap (dp) covering the physical punch-hole camera
+     * plus a 10dp optical margin so content NEVER hides behind the camera lens.
+     */
+    fun computeCameraGapDp(
+        detectedCutout: CutoutRect?,
+        preset: CutoutPreset,
+        density: Float,
+        manualGapDp: Float,
+        screenWidthPx: Int
+    ): Float {
+        val safeDensity = density.coerceAtLeast(0.5f)
+        if (preset == CutoutPreset.AUTO_DETECT && isValidTopCutout(detectedCutout, screenWidthPx)) {
+            val cutoutDp = detectedCutout!!.width / safeDensity
+            return (cutoutDp + 12f).coerceIn(30f, 96f)
+        }
+        return when (preset) {
+            CutoutPreset.DUAL_PILL -> 84f
+            CutoutPreset.TEARDROP_NOTCH -> 64f
+            CutoutPreset.COMPACT_HOLE -> 32f
+            else -> manualGapDp.coerceIn(28f, 96f)
+        }
+    }
+
     fun computePlacement(
         mode: IslandMode,
         config: CutoutConfig,

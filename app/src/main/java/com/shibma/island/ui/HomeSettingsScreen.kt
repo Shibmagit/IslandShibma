@@ -106,10 +106,12 @@ import com.shibma.island.core.DiagnosticsLog
 import com.shibma.island.core.IslandMode
 import com.shibma.island.core.IslandSettings
 import com.shibma.island.core.RotationDockMode
+import com.shibma.island.core.SwipeGestureAction
 import com.shibma.island.core.ThemeStyle
 import com.shibma.island.data.IslandPreferences
 import com.shibma.island.media.ForegroundAppMonitor
 import com.shibma.island.notifications.IslandNotificationListener
+import com.shibma.island.overlay.IslandAccessibilityService
 import com.shibma.island.overlay.IslandOverlayService
 import com.shibma.island.ui.components.LiquidGlassShowcaseCard
 import com.shibma.island.ui.components.SlimGlassSlider
@@ -233,6 +235,7 @@ private fun HomeTab(
 ) {
     val context = LocalContext.current
     val hasOverlay = remember(permTick) { Settings.canDrawOverlays(context) }
+    val hasA11y = remember(permTick) { IslandAccessibilityService.isEnabledInSettings(context) }
     val hasNotifAccess = remember(permTick) { IslandNotificationListener.isPermissionGranted(context) }
     val hasPostNotif = remember(permTick) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -341,8 +344,11 @@ private fun HomeTab(
         // Permissions Checklist
         GlassCard {
             Text("Permissions Readiness", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-            PermissionRow("Display over other apps", "Required for Companion & Full Island", hasOverlay) {
+            PermissionRow("Display over other apps", "Required for standard Companion & Full Island", hasOverlay) {
                 runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))) }
+            }
+            PermissionRow("Above status bar (optional)", "Accessibility overlay — zero screen reading; stops OriginOS icons bleeding over Full Island", hasA11y) {
+                runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
             }
             PermissionRow("Notification access", "Media sessions, OTP copy, quick-reply & calls", hasNotifAccess) {
                 runCatching { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
@@ -527,6 +533,15 @@ private fun IslandConfigTab(
                 SlimGlassSlider("Fine Offset Y", cfg.offsetYDp, -20f..100f, "${cfg.offsetYDp.toInt()} dp") {
                     scope.launch { preferences.updateCutoutConfig(cfg.copy(offsetYDp = it)) }
                 }
+                SlimGlassSlider("Camera Punch-Hole Gap", cfg.cameraGapDp, 28f..96f, "${cfg.cameraGapDp.toInt()} dp") {
+                    scope.launch { preferences.updateCutoutConfig(cfg.copy(cameraGapDp = it)) }
+                }
+                SwitchRow("Split content around camera", "Keeps icons on left & right of punch-hole so nothing hides behind it", settings.splitAroundCamera) {
+                    scope.launch { preferences.updateSplitCamera(it) }
+                }
+                SwitchRow("Lyrics strip below camera", "Shows full readable lyric line cleanly beneath the punch-hole", settings.showLyricsUnderCamera) {
+                    scope.launch { preferences.updateLyricsUnderCamera(it) }
+                }
             }
             SlimGlassSlider("Corner Radius", cfg.cornerRadiusDp, 10f..36f, "${cfg.cornerRadiusDp.toInt()} dp") {
                 scope.launch { preferences.updateCutoutConfig(cfg.copy(cornerRadiusDp = it)) }
@@ -534,6 +549,25 @@ private fun IslandConfigTab(
             SlimGlassSlider("Height", cfg.heightDp, 28f..56f, "${cfg.heightDp.toInt()} dp") {
                 scope.launch { preferences.updateCutoutConfig(cfg.copy(heightDp = it)) }
             }
+        }
+
+        // Gestures card
+        GlassCard {
+            Text("Swipe & Hide Gestures", fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp)
+            SwitchRow("Swipe up to collapse or hide", "Quick upward flick collapses expanded card or tucks pill into camera", settings.swipeToDismissEnabled) {
+                scope.launch { preferences.updateSwipeGestures(it, settings.horizontalSwipeAction) }
+            }
+            Text("Horizontal swipe (left / right)", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                SwipeGestureAction.entries.forEach { act ->
+                    FilterChip(
+                        selected = settings.horizontalSwipeAction == act,
+                        onClick = { scope.launch { preferences.updateSwipeGestures(settings.swipeToDismissEnabled, act) } },
+                        label = { Text(act.displayName, fontSize = 11.5.sp) }
+                    )
+                }
+            }
+            Text(settings.horizontalSwipeAction.subtitle, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
         // Behavior & Battery
@@ -794,6 +828,7 @@ private fun PrivacyAndDiagnosticsTab(
             }
             Text(
                 "• INTERNET is used ONLY to fetch synced lyrics from public APIs (LRCLIB, optional NetEase/KuGou).\n" +
+                    "• Optional AccessibilityService has canRetrieveWindowContent=\"false\" and an empty event handler — strictly places the island above the status bar with zero screen reading.\n" +
                     "• Enable Offline-Only mode in Lyrics to block all network calls completely.\n" +
                     "• Zero accounts, zero analytics, zero ads, zero telemetry, zero cloud sync.\n" +
                     "• OTP codes & notifications are processed strictly on-device in memory.",

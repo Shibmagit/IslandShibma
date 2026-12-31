@@ -49,9 +49,15 @@ class IslandPreferences(private val context: Context) {
         val CUTOUT_W = floatPreferencesKey("cutout_w")
         val CUTOUT_H = floatPreferencesKey("cutout_h")
         val CUTOUT_CORNER = floatPreferencesKey("cutout_corner")
+        val CAMERA_GAP_DP = floatPreferencesKey("camera_gap_dp")
         val COMPANION_X = floatPreferencesKey("companion_x")
         val COMPANION_Y = floatPreferencesKey("companion_y")
         val ROTATION_DOCK = stringPreferencesKey("rotation_dock")
+
+        val SPLIT_CAMERA = booleanPreferencesKey("split_camera")
+        val LYRICS_UNDER_CAMERA = booleanPreferencesKey("lyrics_under_camera")
+        val SWIPE_DISMISS = booleanPreferencesKey("swipe_dismiss")
+        val HORIZ_SWIPE = stringPreferencesKey("horiz_swipe")
 
         val GLASS_OPACITY = floatPreferencesKey("glass_opacity")
         val GLASS_REFRACTION = floatPreferencesKey("glass_refraction")
@@ -89,9 +95,15 @@ class IslandPreferences(private val context: Context) {
             themeStyle = theme,
             offlineOnly = prefs[Keys.OFFLINE_ONLY] ?: false,
             lyricsFallbackSources = prefs[Keys.LYRICS_FALLBACK] ?: true,
-            showExpandedAlbumTint = prefs[Keys.EXPANDED_ALBUM_TINT] ?: true,
+            showExpandedAlbumTint = prefs[Keys.EXPANDED_ALBUM_TINT] ?: false,
             ghostTouchClickThrough = prefs[Keys.GHOST_TOUCH] ?: false,
             positionLocked = prefs[Keys.POSITION_LOCKED] ?: false,
+            splitAroundCamera = prefs[Keys.SPLIT_CAMERA] ?: true,
+            showLyricsUnderCamera = prefs[Keys.LYRICS_UNDER_CAMERA] ?: true,
+            swipeToDismissEnabled = prefs[Keys.SWIPE_DISMISS] ?: true,
+            horizontalSwipeAction = prefs[Keys.HORIZ_SWIPE]
+                ?.let { runCatching { com.shibma.island.core.SwipeGestureAction.valueOf(it) }.getOrNull() }
+                ?: com.shibma.island.core.SwipeGestureAction.HIDE_TO_CAMERA,
             autoHideInPlayer = prefs[Keys.AUTO_HIDE_PLAYER] ?: true,
             autoHideFullscreenLandscape = prefs[Keys.AUTO_HIDE_LANDSCAPE] ?: true,
             hapticFeedback = prefs[Keys.HAPTIC_FEEDBACK] ?: true,
@@ -104,6 +116,7 @@ class IslandPreferences(private val context: Context) {
                 widthDp = prefs[Keys.CUTOUT_W] ?: 156f,
                 heightDp = prefs[Keys.CUTOUT_H] ?: 36f,
                 cornerRadiusDp = prefs[Keys.CUTOUT_CORNER] ?: 24f,
+                cameraGapDp = prefs[Keys.CAMERA_GAP_DP] ?: 40f,
                 companionXDp = prefs[Keys.COMPANION_X] ?: 0f,
                 companionYDp = prefs[Keys.COMPANION_Y] ?: 52f,
                 rotationDockMode = rotationDock
@@ -203,6 +216,21 @@ class IslandPreferences(private val context: Context) {
         context.islandDataStore.edit { it[Keys.POSITION_LOCKED] = locked }
     }
 
+    suspend fun updateSplitCamera(enabled: Boolean) {
+        context.islandDataStore.edit { it[Keys.SPLIT_CAMERA] = enabled }
+    }
+
+    suspend fun updateLyricsUnderCamera(enabled: Boolean) {
+        context.islandDataStore.edit { it[Keys.LYRICS_UNDER_CAMERA] = enabled }
+    }
+
+    suspend fun updateSwipeGestures(enabled: Boolean, horizontalAction: com.shibma.island.core.SwipeGestureAction) {
+        context.islandDataStore.edit { p ->
+            p[Keys.SWIPE_DISMISS] = enabled
+            p[Keys.HORIZ_SWIPE] = horizontalAction.name
+        }
+    }
+
     suspend fun updateAutoHideInPlayer(enabled: Boolean) {
         context.islandDataStore.edit { it[Keys.AUTO_HIDE_PLAYER] = enabled }
     }
@@ -235,6 +263,7 @@ class IslandPreferences(private val context: Context) {
             p[Keys.CUTOUT_W] = config.widthDp
             p[Keys.CUTOUT_H] = config.heightDp
             p[Keys.CUTOUT_CORNER] = config.cornerRadiusDp
+            p[Keys.CAMERA_GAP_DP] = config.cameraGapDp
             p[Keys.COMPANION_X] = config.companionXDp
             p[Keys.COMPANION_Y] = config.companionYDp
             p[Keys.ROTATION_DOCK] = config.rotationDockMode.name

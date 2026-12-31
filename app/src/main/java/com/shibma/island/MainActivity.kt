@@ -89,11 +89,13 @@ class MainActivity : ComponentActivity() {
                         preferences = prefs,
                         onStartStopService = { shouldStart ->
                             if (shouldStart) {
-                                if (!Settings.canDrawOverlays(this)) {
+                                val canDraw = Settings.canDrawOverlays(this) ||
+                                    com.shibma.island.overlay.IslandAccessibilityService.isEnabledInSettings(this)
+                                if (!canDraw) {
                                     openOverlayPermission()
                                     Toast.makeText(
                                         this,
-                                        "Grant Display Over Other Apps first",
+                                        "Grant Display Over Other Apps (or Above Status Bar) first",
                                         Toast.LENGTH_LONG
                                     ).show()
                                 } else {

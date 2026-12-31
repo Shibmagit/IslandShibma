@@ -62,6 +62,12 @@ enum class RotationDockMode(val displayName: String) {
     ALWAYS_TOP("Keep centered top")
 }
 
+enum class SwipeGestureAction(val displayName: String, val subtitle: String) {
+    HIDE_TO_CAMERA("Hide into camera", "Swiping left/right or up tucks & hides the island"),
+    CYCLE_OR_HIDE("Cycle / Hide", "Swiping left/right switches queued items; swipe up hides"),
+    DISABLED("Off", "Only tap to expand or collapse")
+}
+
 data class CutoutConfig(
     val preset: CutoutPreset = CutoutPreset.AUTO_DETECT,
     val offsetXDp: Float = 0f,
@@ -69,6 +75,7 @@ data class CutoutConfig(
     val widthDp: Float = 156f,
     val heightDp: Float = 36f,
     val cornerRadiusDp: Float = 24f,
+    val cameraGapDp: Float = 40f,
     val companionYDp: Float = 46f,
     val companionXDp: Float = 0f,
     val rotationDockMode: RotationDockMode = RotationDockMode.AUTO_HIDE_LANDSCAPE
@@ -313,9 +320,13 @@ data class IslandSettings(
     val themeStyle: ThemeStyle = ThemeStyle.LIQUID_GLASS_DARK,
     val offlineOnly: Boolean = false,
     val lyricsFallbackSources: Boolean = true,
-    val showExpandedAlbumTint: Boolean = true,
+    val showExpandedAlbumTint: Boolean = false,
     val ghostTouchClickThrough: Boolean = false,
     val positionLocked: Boolean = false,
+    val splitAroundCamera: Boolean = true,
+    val showLyricsUnderCamera: Boolean = true,
+    val swipeToDismissEnabled: Boolean = true,
+    val horizontalSwipeAction: SwipeGestureAction = SwipeGestureAction.HIDE_TO_CAMERA,
     val autoHideInPlayer: Boolean = true,
     val autoHideFullscreenLandscape: Boolean = true,
     val hapticFeedback: Boolean = true,

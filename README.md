@@ -34,7 +34,8 @@ A clean, privacy-first, battery-optimized Dynamic Island & synced-lyrics overlay
 
 | Permission | Purpose | Optional? |
 |---|---|---|
-| `SYSTEM_ALERT_WINDOW` | Draw Companion / Full Island overlay | Required |
+| `SYSTEM_ALERT_WINDOW` | Draw standard Companion / Full Island overlay | Required (unless Accessibility overlay is enabled) |
+| `BIND_ACCESSIBILITY_SERVICE` | Optional `TYPE_ACCESSIBILITY_OVERLAY` host so Full Island sits **above** status bar icons with zero bleed (`canRetrieveWindowContent="false"`, empty `onAccessibilityEvent` — zero screen reading!) | Optional |
 | `FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_SPECIAL_USE` | Keep overlay ready when enabled | Required |
 | `POST_NOTIFICATIONS` | Low-priority ongoing service status notification | Required (API 33+) |
 | `INTERNET` / `ACCESS_NETWORK_STATE` | Fetch synced lyrics from public APIs (LRCLIB etc.) **only** — completely disabled by the in-app **Offline-Only** toggle | Can disable via Offline-Only |

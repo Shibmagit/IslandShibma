@@ -94,7 +94,28 @@ data class IslandGlassPalette(
     val isGlyphDotted: Boolean = false,
     val bottomGlowAccent: Boolean = false,
     val compactHorizontalPaddingDp: Float = 12f
-)
+) {
+    /** Unified inner lyrics panel background derived STRICTLY from the active theme! */
+    val lyricsPanelBg: Color
+        get() = if (isDark) {
+            Color(
+                red = (pillBackground.red * 0.55f + accent.red * 0.06f).coerceIn(0f, 1f),
+                green = (pillBackground.green * 0.55f + accent.green * 0.06f).coerceIn(0f, 1f),
+                blue = (pillBackground.blue * 0.55f + accent.blue * 0.06f).coerceIn(0f, 1f),
+                alpha = if (useOpticalLiquidGlass) 0.50f else 0.72f
+            )
+        } else {
+            Color(
+                red = (pillBackground.red * 0.90f + accent.red * 0.08f).coerceIn(0f, 1f),
+                green = (pillBackground.green * 0.90f + accent.green * 0.08f).coerceIn(0f, 1f),
+                blue = (pillBackground.blue * 0.90f + accent.blue * 0.08f).coerceIn(0f, 1f),
+                alpha = 0.56f
+            )
+        }
+
+    val activeLyricHighlightBg: Color
+        get() = accent.copy(alpha = if (isDark) 0.16f else 0.13f)
+}
 
 fun glassPaletteFor(
     themeStyle: ThemeStyle,
