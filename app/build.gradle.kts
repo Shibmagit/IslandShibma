@@ -23,8 +23,8 @@ android {
         applicationId = "com.shibma.island"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -40,6 +40,8 @@ android {
                 keyAlias = keystoreProperties.getProperty("keyAlias")
                 keyPassword = keystoreProperties.getProperty("keyPassword")
                 storeType = keystoreProperties.getProperty("storeType", "PKCS12")
+                enableV2Signing = true
+                enableV3Signing = true
             }
         } else {
             val envStore = System.getenv("KEYSTORE_FILE")
@@ -50,6 +52,8 @@ android {
                     keyAlias = System.getenv("KEY_ALIAS")
                     keyPassword = System.getenv("KEY_PASSWORD")
                     storeType = "PKCS12"
+                    enableV2Signing = true
+                    enableV3Signing = true
                 }
             }
         }

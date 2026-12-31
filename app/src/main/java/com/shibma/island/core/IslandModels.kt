@@ -20,10 +20,19 @@ enum class StartPreset(val displayName: String, val subtitle: String) {
     FULL_EXPERIENCE("Full Experience", "All activities including notifications, charging & Bluetooth")
 }
 
-enum class ThemeStyle(val displayName: String) {
-    LIQUID_GLASS_DARK("Liquid Glass Dark"),
-    LIQUID_GLASS_LIGHT("Liquid Glass Light"),
-    MATERIAL_YOU("Material You Dynamic")
+enum class ThemeStyle(val displayName: String, val tag: String) {
+    LIQUID_GLASS_DARK("Liquid Glass Dark", "AGSL Refraction"),
+    LIQUID_GLASS_LIGHT("Liquid Glass Light", "Frosted Prism"),
+    IOS_CLEAR_GLASS("iOS 26 Clear Glass", "Clear Optics"),
+    IOS_DYNAMIC_BLACK("iOS Dynamic Black", "OLED Stealth"),
+    VIVO_ORIGIN_ISLAND("Vivo / iQOO Origin", "OriginOS"),
+    REALME_MINI_CAPSULE("Realme Mini Capsule", "Mini Capsule"),
+    REDMI_HYPER_ISLAND("Redmi HyperOS", "HyperIsland"),
+    SAMSUNG_NOW_BAR("Samsung Now Bar", "One UI"),
+    NOTHING_GLYPH("Nothing Glyph", "Monochrome"),
+    AURORA_EMERALD("Aurora Emerald", "Shibma Glass"),
+    MATERIAL_YOU("Material You", "Dynamic"),
+    CUSTOM_SOLID_COLOR("Custom Color", "Solid / Glass")
 }
 
 enum class IslandPriority(val rank: Int) {
@@ -37,12 +46,14 @@ enum class IslandPriority(val rank: Int) {
     IDLE(0)
 }
 
-enum class CutoutPreset(val displayName: String) {
-    AUTO_DETECT("Auto Detect"),
-    CENTER_PUNCH_HOLE("Center Punch-Hole"),
-    LEFT_PUNCH_HOLE("Left Punch-Hole"),
-    DUAL_PILL("Dual Pill"),
-    TEARDROP_NOTCH("Teardrop Notch")
+enum class CutoutPreset(val displayName: String, val isCentered: Boolean) {
+    AUTO_DETECT("Auto Detect", true),
+    CENTER_PUNCH_HOLE("Center Hole", true),
+    COMPACT_HOLE("Compact Hole", true),
+    DUAL_PILL("Dual Pill", true),
+    LEFT_PUNCH_HOLE("Left Hole", false),
+    RIGHT_PUNCH_HOLE("Right Hole", false),
+    TEARDROP_NOTCH("Teardrop", true)
 }
 
 enum class RotationDockMode(val displayName: String) {
@@ -311,6 +322,10 @@ data class IslandSettings(
     val otpAutoClearSeconds: Int = 45,
     val standbyModeEnabled: Boolean = true,
     val cutoutConfig: CutoutConfig = CutoutConfig(),
+    val glassOpacity: Float = 0.72f,
+    val glassRefraction: Float = 0.95f,
+    val glassBlurRadius: Int = 34,
+    val customAccentArgb: Int = 0xFF5EEAD4.toInt(),
     val enabledActivities: EnabledActivities = EnabledActivities(),
     val blockedNotificationPackages: Set<String> = emptySet(),
     val showDebugLogging: Boolean = false

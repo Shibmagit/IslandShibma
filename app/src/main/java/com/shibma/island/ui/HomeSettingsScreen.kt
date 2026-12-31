@@ -18,7 +18,9 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +41,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatterySaver
+import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Layers
@@ -49,7 +52,6 @@ import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -64,7 +66,6 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -110,6 +111,9 @@ import com.shibma.island.data.IslandPreferences
 import com.shibma.island.media.ForegroundAppMonitor
 import com.shibma.island.notifications.IslandNotificationListener
 import com.shibma.island.overlay.IslandOverlayService
+import com.shibma.island.ui.components.LiquidGlassShowcaseCard
+import com.shibma.island.ui.components.SlimGlassSlider
+import com.shibma.island.ui.components.ThemeSwatchCard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -125,6 +129,18 @@ private enum class DashboardTab(val label: String, val icon: ImageVector) {
     PRIVACY("Privacy", Icons.Rounded.PrivacyTip)
 }
 
+private val AccentSwatches = listOf(
+    0xFF5EEAD4.toInt(), // Aurora Teal
+    0xFF38BDF8.toInt(), // Sky Blue
+    0xFF30D158.toInt(), // iOS Green
+    0xFFFFC83D.toInt(), // Realme Gold
+    0xFFFF6900.toInt(), // HyperOS Orange
+    0xFFA78BFA.toInt(), // Lavender
+    0xFFFB7185.toInt(), // Coral Rose
+    0xFFD71921.toInt(), // Nothing Red
+    0xFFFFFFFF.toInt()  // Pure White
+)
+
 @Composable
 fun HomeSettingsScreen(
     settings: IslandSettings,
@@ -133,7 +149,8 @@ fun HomeSettingsScreen(
     onRequestPostNotifications: () -> Unit,
     onRequestBluetooth: () -> Unit,
     onImportLrc: () -> Unit,
-    onCheckUpdates: () -> Unit
+    onCheckUpdates: () -> Unit,
+    onSnapBehindCamera: () -> Unit
 ) {
     var tab by remember { mutableStateOf(DashboardTab.HOME) }
     val isRunning by IslandOverlayService.isRunning.collectAsState()
@@ -155,7 +172,10 @@ fun HomeSettingsScreen(
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+            NavigationBar(
+                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                tonalElevation = 0.dp
+            ) {
                 DashboardTab.entries.forEach { item ->
                     NavigationBarItem(
                         selected = tab == item,
@@ -179,15 +199,14 @@ fun HomeSettingsScreen(
                     onRequestPostNotifications = onRequestPostNotifications,
                     onRequestBluetooth = onRequestBluetooth,
                     onOpenStandby = { context.startActivity(Intent(context, StandbyLyricsActivity::class.java)) },
-                    onThemeChange = { scope.launch { preferences.updateTheme(it) } },
+                    onThemeClick = { tab = DashboardTab.ISLAND },
                     onResetOnboarding = { scope.launch { preferences.resetOnboarding() } }
                 )
-                DashboardTab.ISLAND -> IslandConfigTab(settings, preferences)
+                DashboardTab.ISLAND -> IslandConfigTab(settings, preferences, onSnapBehindCamera)
                 DashboardTab.LYRICS -> LyricsTab(settings, preferences, onImportLrc)
                 DashboardTab.ACTIVITIES -> ActivitiesTab(settings, preferences)
                 DashboardTab.PRIVACY -> PrivacyAndDiagnosticsTab(
                     settings = settings,
-                    preferences = preferences,
                     activeStateLabel = islandState.active::class.simpleName ?: "Idle",
                     isRunning = isRunning,
                     onCheckUpdates = onCheckUpdates
@@ -209,7 +228,7 @@ private fun HomeTab(
     onRequestPostNotifications: () -> Unit,
     onRequestBluetooth: () -> Unit,
     onOpenStandby: () -> Unit,
-    onThemeChange: (ThemeStyle) -> Unit,
+    onThemeClick: () -> Unit,
     onResetOnboarding: () -> Unit
 ) {
     val context = LocalContext.current
@@ -240,7 +259,6 @@ private fun HomeTab(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Header
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Image(
                 painter = painterResource(R.drawable.ic_launcher_art),
@@ -250,7 +268,7 @@ private fun HomeTab(
             Column(modifier = Modifier.weight(1f)) {
                 Text("Shibma Island", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text(
-                    "${settings.islandMode.displayName} • v${BuildConfig.VERSION_NAME}",
+                    "${settings.themeStyle.displayName} · v${BuildConfig.VERSION_NAME}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -258,123 +276,92 @@ private fun HomeTab(
             TextButton(onClick = onResetOnboarding) { Text("Setup") }
         }
 
-        // Main Status Card
-        Card(
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                    Column {
-                        Text(
-                            if (isRunning) "Overlay Active" else "Overlay Stopped",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 17.sp
-                        )
-                        Text(
-                            when {
-                                !isRunning -> "Tap Start when ready"
-                                suppressionReason.isNotBlank() -> "Sleeping: $suppressionReason"
-                                listenerConnected -> "Listening for media, calls & alerts"
-                                else -> "Waiting for Notification Access"
-                            },
-                            fontSize = 12.5.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Button(
-                        onClick = { onStartStopService(!isRunning) },
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Icon(if (isRunning) Icons.Rounded.Stop else Icons.Rounded.PlayArrow, null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (isRunning) "Stop" else "Start")
-                    }
+        // Interactive live optical Liquid Glass preview
+        LiquidGlassShowcaseCard(settings = settings)
+
+        // Status Card
+        GlassCard {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        if (isRunning) "Overlay Active" else "Overlay Stopped",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp
+                    )
+                    Text(
+                        when {
+                            !isRunning -> "Tap Start when ready"
+                            suppressionReason.isNotBlank() -> "Sleeping: $suppressionReason"
+                            listenerConnected -> "${settings.islandMode.displayName} · Ready"
+                            else -> "Waiting for Notification Access"
+                        },
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = onOpenStandby, modifier = Modifier.weight(1f)) {
-                        Text("Standby Mode", fontSize = 12.sp)
-                    }
-                    OutlinedButton(
-                        onClick = { IslandOverlayService.preview(context, "lyrics") },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Live Preview", fontSize = 12.sp)
-                    }
+                Button(
+                    onClick = { onStartStopService(!isRunning) },
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(if (isRunning) Icons.Rounded.Stop else Icons.Rounded.PlayArrow, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (isRunning) "Stop" else "Start")
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onOpenStandby, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) {
+                    Text("Standby Mode", fontSize = 12.sp)
+                }
+                OutlinedButton(onClick = onThemeClick, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) {
+                    Text("12 Themes", fontSize = 12.sp)
                 }
             }
         }
 
-        // Live Preview Triggers
-        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Test Triggers", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    PreviewChip("Lyrics") { IslandOverlayService.preview(context, "lyrics") }
-                    PreviewChip("OTP") { IslandOverlayService.preview(context, "otp") }
-                    PreviewChip("Alert") { IslandOverlayService.preview(context, "notification") }
-                    PreviewChip("Call") { IslandOverlayService.preview(context, "call") }
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    PreviewChip("Charging") { IslandOverlayService.preview(context, "charging") }
-                    PreviewChip("Bluetooth") { IslandOverlayService.preview(context, "bluetooth") }
-                    PreviewChip("Timer") { IslandOverlayService.preview(context, "timer") }
-                }
-            }
-        }
-
-        // Theme Switcher
-        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Theme", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ThemeStyle.entries.forEach { t ->
-                        FilterChip(
-                            selected = settings.themeStyle == t,
-                            onClick = { onThemeChange(t) },
-                            label = {
-                                Text(
-                                    when (t) {
-                                        ThemeStyle.LIQUID_GLASS_DARK -> "Glass Dark"
-                                        ThemeStyle.LIQUID_GLASS_LIGHT -> "Glass Light"
-                                        ThemeStyle.MATERIAL_YOU -> "Material You"
-                                    },
-                                    fontSize = 11.5.sp
-                                )
-                            }
-                        )
-                    }
-                }
+        // Test Triggers
+        GlassCard {
+            Text("Live Test Triggers", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                PreviewChip("Lyrics") { IslandOverlayService.preview(context, "lyrics") }
+                PreviewChip("OTP") { IslandOverlayService.preview(context, "otp") }
+                PreviewChip("Alert") { IslandOverlayService.preview(context, "notification") }
+                PreviewChip("Call") { IslandOverlayService.preview(context, "call") }
+                PreviewChip("Charging") { IslandOverlayService.preview(context, "charging") }
+                PreviewChip("Bluetooth") { IslandOverlayService.preview(context, "bluetooth") }
+                PreviewChip("Timer") { IslandOverlayService.preview(context, "timer") }
             }
         }
 
         // Permissions Checklist
-        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Permissions Readiness", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                PermissionRow("Display over other apps", "Required for Companion & Full Island", hasOverlay) {
-                    runCatching {
-                        context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")))
-                    }
-                }
-                PermissionRow("Notification access", "Media sessions, OTP copy, quick-reply & calls", hasNotifAccess) {
-                    runCatching { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
-                }
-                PermissionRow("Post notifications", "Low-priority foreground service status", hasPostNotif) {
-                    onRequestPostNotifications()
-                }
-                PermissionRow("Bluetooth connect (optional)", "Earbud name & battery banners", hasBt) {
-                    onRequestBluetooth()
-                }
-                PermissionRow("Usage access (optional)", "Auto-hide inside active music player", hasUsage) {
-                    runCatching { context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
-                }
-                PermissionRow("Ignore battery optimization (optional)", "Stops aggressive OEM background kills", ignoringBattery) {
-                    runCatching {
-                        context.startActivity(
-                            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))
-                        )
-                    }
+        GlassCard {
+            Text("Permissions Readiness", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            PermissionRow("Display over other apps", "Required for Companion & Full Island", hasOverlay) {
+                runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))) }
+            }
+            PermissionRow("Notification access", "Media sessions, OTP copy, quick-reply & calls", hasNotifAccess) {
+                runCatching { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+            }
+            PermissionRow("Post notifications", "Low-priority foreground service status", hasPostNotif) {
+                onRequestPostNotifications()
+            }
+            PermissionRow("Bluetooth connect (optional)", "Earbud name & battery banners", hasBt) {
+                onRequestBluetooth()
+            }
+            PermissionRow("Usage access (optional)", "Auto-hide inside active music player", hasUsage) {
+                runCatching { context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
+            }
+            PermissionRow("Ignore battery optimization (optional)", "Stops aggressive OEM background kills", ignoringBattery) {
+                runCatching {
+                    context.startActivity(
+                        Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))
+                    )
                 }
             }
         }
@@ -382,7 +369,11 @@ private fun HomeTab(
 }
 
 @Composable
-private fun IslandConfigTab(settings: IslandSettings, preferences: IslandPreferences) {
+private fun IslandConfigTab(
+    settings: IslandSettings,
+    preferences: IslandPreferences,
+    onSnapBehindCamera: () -> Unit
+) {
     val scope = rememberCoroutineScope()
     val cfg = settings.cutoutConfig
 
@@ -393,91 +384,183 @@ private fun IslandConfigTab(settings: IslandSettings, preferences: IslandPrefere
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text("Dual Mode & Cutout Calibration", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text("Island, Glass & Themes", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
 
-        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Island Mode", fontWeight = FontWeight.SemiBold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    IslandMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = settings.islandMode == mode,
-                            onClick = { scope.launch { preferences.updateMode(mode) } },
-                            label = { Text(mode.displayName) }
+        // Live Optical Refraction Stage
+        LiquidGlassShowcaseCard(settings = settings)
+
+        // Theme Gallery (12 themes incl. iOS, Vivo/iQOO, Realme, Redmi, Samsung, Nothing, Solid Black, Glass)
+        GlassCard {
+            Text("Theme Gallery", fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp)
+            Text(
+                "Inspired by iOS Dynamic Island, iOS 26 Liquid Glass, OriginOS, Realme, HyperOS, One UI & Nothing.",
+                fontSize = 11.5.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            ThemeStyle.entries.chunked(2).forEach { pair ->
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    pair.forEach { theme ->
+                        ThemeSwatchCard(
+                            theme = theme,
+                            selected = settings.themeStyle == theme,
+                            customAccentArgb = settings.customAccentArgb,
+                            onClick = { scope.launch { preferences.updateTheme(theme) } },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+
+        // Optical Liquid Glass & Color Controls
+        GlassCard {
+            Text("Optical Glass & Color Tuning", fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp)
+            SlimGlassSlider(
+                label = "Refraction / Corner Bend",
+                value = settings.glassRefraction,
+                range = 0f..1.8f,
+                valueText = "${"%.2f".format(settings.glassRefraction)}x",
+                step = 0.05f
+            ) {
+                scope.launch { preferences.updateGlassOptics(settings.glassOpacity, it, settings.glassBlurRadius) }
+            }
+            SlimGlassSlider(
+                label = "Backdrop Blur Radius",
+                value = settings.glassBlurRadius.toFloat(),
+                range = 0f..80f,
+                valueText = "${settings.glassBlurRadius} px",
+                step = 2f
+            ) {
+                scope.launch { preferences.updateGlassOptics(settings.glassOpacity, settings.glassRefraction, it.toInt()) }
+            }
+            SlimGlassSlider(
+                label = "Glass Opacity (Clear → Solid)",
+                value = settings.glassOpacity,
+                range = 0.18f..1f,
+                valueText = "${(settings.glassOpacity * 100).toInt()}%",
+                step = 0.02f
+            ) {
+                scope.launch { preferences.updateGlassOptics(it, settings.glassRefraction, settings.glassBlurRadius) }
+            }
+            if (settings.themeStyle == ThemeStyle.CUSTOM_SOLID_COLOR) {
+                Text("Custom Accent Color", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    AccentSwatches.forEach { argb ->
+                        val active = settings.customAccentArgb == argb
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(Color(argb))
+                                .border(
+                                    width = if (active) 2.5.dp else 0.75.dp,
+                                    color = if (active) MaterialTheme.colorScheme.onBackground else Color(0x44FFFFFF),
+                                    shape = CircleShape
+                                )
+                                .clickable { scope.launch { preferences.updateCustomAccent(argb) } }
                         )
                     }
                 }
-                Text(settings.islandMode.subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
 
-        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Position & Shape", fontWeight = FontWeight.SemiBold)
-                if (settings.islandMode == IslandMode.COMPANION) {
-                    LabeledSlider("Horizontal Offset X", cfg.companionXDp, -150f..150f, "${cfg.companionXDp.toInt()} dp") {
-                        scope.launch { preferences.updateCutoutConfig(cfg.copy(companionXDp = it)) }
-                    }
-                    LabeledSlider("Vertical Dock Y", cfg.companionYDp, 0f..400f, "${cfg.companionYDp.toInt()} dp") {
-                        scope.launch { preferences.updateCutoutConfig(cfg.copy(companionYDp = it)) }
-                    }
-                } else {
-                    Text("Cutout Preset", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                        CutoutPreset.entries.take(3).forEach { p ->
-                            FilterChip(
-                                selected = cfg.preset == p,
-                                onClick = { scope.launch { preferences.updateCutoutConfig(cfg.copy(preset = p)) } },
-                                label = { Text(p.displayName.substringBefore(" "), fontSize = 11.sp) }
-                            )
-                        }
-                    }
-                    LabeledSlider("Offset X", cfg.offsetXDp, -120f..120f, "${cfg.offsetXDp.toInt()} dp") {
-                        scope.launch { preferences.updateCutoutConfig(cfg.copy(offsetXDp = it)) }
-                    }
-                    LabeledSlider("Offset Y", cfg.offsetYDp, -10f..120f, "${cfg.offsetYDp.toInt()} dp") {
-                        scope.launch { preferences.updateCutoutConfig(cfg.copy(offsetYDp = it)) }
-                    }
-                }
-                LabeledSlider("Width", cfg.widthDp, 100f..320f, "${cfg.widthDp.toInt()} dp") {
-                    scope.launch { preferences.updateCutoutConfig(cfg.copy(widthDp = it)) }
-                }
-                LabeledSlider("Height", cfg.heightDp, 28f..56f, "${cfg.heightDp.toInt()} dp") {
-                    scope.launch { preferences.updateCutoutConfig(cfg.copy(heightDp = it)) }
-                }
-                LabeledSlider("Corner Radius", cfg.cornerRadiusDp, 10f..36f, "${cfg.cornerRadiusDp.toInt()} dp") {
-                    scope.launch { preferences.updateCutoutConfig(cfg.copy(cornerRadiusDp = it)) }
-                }
-            }
-        }
-
-        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Behavior & Battery", fontWeight = FontWeight.SemiBold)
-                SwitchRow("Lock position", "Prevent accidental dragging", settings.positionLocked) {
-                    scope.launch { preferences.updatePositionLocked(it) }
-                }
-                SwitchRow("Ghost touch (click-through)", "Touches pass straight through collapsed pill", settings.ghostTouchClickThrough) {
-                    scope.launch { preferences.updateGhostTouch(it) }
-                }
-                SwitchRow("Auto-hide in fullscreen landscape", "Zero distraction in games & videos", settings.autoHideFullscreenLandscape) {
-                    scope.launch { preferences.updateAutoHideLandscape(it) }
-                }
-                SwitchRow("Auto-hide inside active music player", "Requires optional Usage Access", settings.autoHideInPlayer) {
-                    scope.launch { preferences.updateAutoHideInPlayer(it) }
-                }
-                SwitchRow("Haptic feedback", "Subtle pulse on expand, tap & OTP copy", settings.hapticFeedback) {
-                    scope.launch { preferences.updateHapticFeedback(it) }
-                }
-                Spacer(Modifier.height(4.dp))
-                Text("Rotation Docking", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                RotationDockMode.entries.forEach { dock ->
+        // Mode & Camera Auto-Calibration
+        GlassCard {
+            Text("Mode & Camera Auto-Calibration", fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                IslandMode.entries.forEach { mode ->
                     FilterChip(
-                        selected = cfg.rotationDockMode == dock,
-                        onClick = { scope.launch { preferences.updateCutoutConfig(cfg.copy(rotationDockMode = dock)) } },
-                        label = { Text(dock.displayName, fontSize = 12.sp) }
+                        selected = settings.islandMode == mode,
+                        onClick = { scope.launch { preferences.updateMode(mode) } },
+                        label = { Text(mode.displayName, fontSize = 12.sp) }
                     )
                 }
+            }
+            Button(
+                onClick = {
+                    scope.launch {
+                        preferences.updateCutoutConfig(cfg.copy(preset = CutoutPreset.AUTO_DETECT, offsetXDp = 0f, offsetYDp = 0f))
+                        onSnapBehindCamera()
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Icon(Icons.Rounded.CenterFocusStrong, null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Auto-Center Behind Camera")
+            }
+            Text(
+                "Uses CENTER_HORIZONTAL hardware gravity + DisplayCutout.boundingRectTop so the pill stays locked dead-center around the camera lens at any lyric width.",
+                fontSize = 11.5.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            if (settings.islandMode == IslandMode.COMPANION) {
+                SlimGlassSlider("Horizontal Offset X", cfg.companionXDp, -150f..150f, "${cfg.companionXDp.toInt()} dp") {
+                    scope.launch { preferences.updateCutoutConfig(cfg.copy(companionXDp = it)) }
+                }
+                SlimGlassSlider("Vertical Dock Y", cfg.companionYDp, 0f..400f, "${cfg.companionYDp.toInt()} dp") {
+                    scope.launch { preferences.updateCutoutConfig(cfg.copy(companionYDp = it)) }
+                }
+            } else {
+                Text("Hardware Cutout Preset", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    CutoutPreset.entries.forEach { p ->
+                        FilterChip(
+                            selected = cfg.preset == p,
+                            onClick = { scope.launch { preferences.updateCutoutConfig(cfg.copy(preset = p)) } },
+                            label = { Text(p.displayName, fontSize = 11.sp) }
+                        )
+                    }
+                }
+                SlimGlassSlider("Fine Offset X", cfg.offsetXDp, -120f..120f, "${cfg.offsetXDp.toInt()} dp") {
+                    scope.launch { preferences.updateCutoutConfig(cfg.copy(offsetXDp = it)) }
+                }
+                SlimGlassSlider("Fine Offset Y", cfg.offsetYDp, -20f..100f, "${cfg.offsetYDp.toInt()} dp") {
+                    scope.launch { preferences.updateCutoutConfig(cfg.copy(offsetYDp = it)) }
+                }
+            }
+            SlimGlassSlider("Corner Radius", cfg.cornerRadiusDp, 10f..36f, "${cfg.cornerRadiusDp.toInt()} dp") {
+                scope.launch { preferences.updateCutoutConfig(cfg.copy(cornerRadiusDp = it)) }
+            }
+            SlimGlassSlider("Height", cfg.heightDp, 28f..56f, "${cfg.heightDp.toInt()} dp") {
+                scope.launch { preferences.updateCutoutConfig(cfg.copy(heightDp = it)) }
+            }
+        }
+
+        // Behavior & Battery
+        GlassCard {
+            Text("Behavior & Battery", fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp)
+            SwitchRow("Lock position", "Prevent accidental dragging", settings.positionLocked) {
+                scope.launch { preferences.updatePositionLocked(it) }
+            }
+            SwitchRow("Ghost touch (click-through)", "Touches pass straight through collapsed pill", settings.ghostTouchClickThrough) {
+                scope.launch { preferences.updateGhostTouch(it) }
+            }
+            SwitchRow("Auto-hide in fullscreen landscape", "Zero distraction in games & videos", settings.autoHideFullscreenLandscape) {
+                scope.launch { preferences.updateAutoHideLandscape(it) }
+            }
+            SwitchRow("Auto-hide inside active music player", "Requires optional Usage Access", settings.autoHideInPlayer) {
+                scope.launch { preferences.updateAutoHideInPlayer(it) }
+            }
+            SwitchRow("Haptic feedback", "Subtle pulse on expand, tap & OTP copy", settings.hapticFeedback) {
+                scope.launch { preferences.updateHapticFeedback(it) }
+            }
+            Text("Rotation Docking", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            RotationDockMode.entries.forEach { dock ->
+                FilterChip(
+                    selected = cfg.rotationDockMode == dock,
+                    onClick = { scope.launch { preferences.updateCutoutConfig(cfg.copy(rotationDockMode = dock)) } },
+                    label = { Text(dock.displayName, fontSize = 12.sp) }
+                )
             }
         }
     }
@@ -509,60 +592,58 @@ private fun LyricsTab(
     ) {
         Text("Synced Lyrics Engine", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
 
-        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SwitchRow("Offline-Only mode", "Blocks all network calls; uses local cache & imported .lrc files only", settings.offlineOnly) {
-                    scope.launch { preferences.updateOfflineOnly(it) }
-                }
-                SwitchRow("Parallel fallback sources", "Tries NetEase & KuGou if LRCLIB misses", settings.lyricsFallbackSources) {
-                    scope.launch { preferences.updateLyricsFallback(it) }
-                }
-                SwitchRow("Dynamic album-art tint", "Tints capsule & expanded card from album art", settings.showExpandedAlbumTint) {
-                    scope.launch { preferences.updateExpandedAlbumTint(it) }
-                }
-                SwitchRow("Desk / Standby mode", "Full-screen OLED clock & ambient lyrics", settings.standbyModeEnabled) {
-                    scope.launch { preferences.updateStandbyEnabled(it) }
-                }
+        GlassCard {
+            SwitchRow("Offline-Only mode", "Blocks all network calls; uses local cache & imported .lrc files only", settings.offlineOnly) {
+                scope.launch { preferences.updateOfflineOnly(it) }
+            }
+            SwitchRow("Parallel fallback sources", "Tries NetEase & KuGou if LRCLIB misses", settings.lyricsFallbackSources) {
+                scope.launch { preferences.updateLyricsFallback(it) }
+            }
+            SwitchRow("Dynamic album-art tint", "Tints capsule & expanded card from album art", settings.showExpandedAlbumTint) {
+                scope.launch { preferences.updateExpandedAlbumTint(it) }
+            }
+            SwitchRow("Desk / Standby mode", "Full-screen OLED clock & ambient lyrics", settings.standbyModeEnabled) {
+                scope.launch { preferences.updateStandbyEnabled(it) }
             }
         }
 
-        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Offline Cache & Import", fontWeight = FontWeight.SemiBold)
-                Text(
-                    "$cacheCount cached tracks (${cacheBytes / 1024} KB) • $offsetsCount saved song offsets",
-                    fontSize = 12.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = onImportLrc, modifier = Modifier.weight(1f)) {
-                        Text("Import .lrc/.txt", fontSize = 12.5.sp)
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            scope.launch {
-                                IslandApplication.instance.lyricsCache.clear()
-                                cacheCount = 0
-                                cacheBytes = 0L
-                                Toast.makeText(context, "Offline cache cleared", Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Clear Cache", fontSize = 12.5.sp)
-                    }
+        GlassCard {
+            Text("Offline Cache & Import", fontWeight = FontWeight.SemiBold)
+            Text(
+                "$cacheCount cached tracks (${cacheBytes / 1024} KB) · $offsetsCount saved song offsets",
+                fontSize = 12.5.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onImportLrc, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) {
+                    Text("Import .lrc/.txt", fontSize = 12.5.sp)
                 }
                 OutlinedButton(
                     onClick = {
                         scope.launch {
-                            IslandApplication.instance.offsetStore.clearAll()
-                            Toast.makeText(context, "Per-song sync offsets reset", Toast.LENGTH_SHORT).show()
+                            IslandApplication.instance.lyricsCache.clear()
+                            cacheCount = 0
+                            cacheBytes = 0L
+                            Toast.makeText(context, "Offline cache cleared", Toast.LENGTH_SHORT).show()
                         }
                     },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp)
                 ) {
-                    Text("Reset Per-Song Timing Offsets", fontSize = 12.sp)
+                    Text("Clear Cache", fontSize = 12.5.sp)
                 }
+            }
+            OutlinedButton(
+                onClick = {
+                    scope.launch {
+                        IslandApplication.instance.offsetStore.clearAll()
+                        Toast.makeText(context, "Per-song sync offsets reset", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("Reset Per-Song Timing Offsets", fontSize = 12.sp)
             }
         }
     }
@@ -586,51 +667,48 @@ private fun ActivitiesTab(settings: IslandSettings, preferences: IslandPreferenc
     ) {
         Text("Activities & Alerts", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
 
-        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SwitchRow("Media & synced lyrics", "Any Android MediaSession player", act.mediaLyrics) {
-                    scope.launch { preferences.updateActivities(act.copy(mediaLyrics = it)) }
-                }
-                SwitchRow("Calls", "Incoming/ongoing Answer, Decline, Mute & Speaker", act.calls) {
-                    scope.launch { preferences.updateActivities(act.copy(calls = it)) }
-                }
-                SwitchRow("1-tap OTP / 2FA copy", "Detects verification codes cleanly", act.otp) {
-                    scope.launch { preferences.updateActivities(act.copy(otp = it)) }
-                }
-                LabeledSlider(
-                    "OTP clipboard auto-clear",
-                    settings.otpAutoClearSeconds.toFloat(),
-                    0f..120f,
-                    if (settings.otpAutoClearSeconds == 0) "Off" else "${settings.otpAutoClearSeconds}s"
-                ) {
-                    scope.launch { preferences.updateOtpAutoClearSeconds(it.toInt()) }
-                }
-                SwitchRow("Notifications & quick-reply", "Inline reply + action buttons", act.notifications) {
-                    scope.launch { preferences.updateActivities(act.copy(notifications = it)) }
-                }
-                SwitchRow("Timers & progress bars", "Clock timers, downloads & deliveries", act.timersAndProgress) {
-                    scope.launch { preferences.updateActivities(act.copy(timersAndProgress = it)) }
-                }
-                SwitchRow("Charging & low battery", "Wattage banner + 20% / 10% alerts", act.chargingAndBattery) {
-                    scope.launch { preferences.updateActivities(act.copy(chargingAndBattery = it)) }
-                }
-                SwitchRow("Bluetooth audio banners", "Device name & battery % when reported", act.bluetoothAudio) {
-                    scope.launch { preferences.updateActivities(act.copy(bluetoothAudio = it)) }
-                }
+        GlassCard {
+            SwitchRow("Media & synced lyrics", "Any Android MediaSession player", act.mediaLyrics) {
+                scope.launch { preferences.updateActivities(act.copy(mediaLyrics = it)) }
+            }
+            SwitchRow("Calls", "Incoming/ongoing Answer, Decline, Mute & Speaker", act.calls) {
+                scope.launch { preferences.updateActivities(act.copy(calls = it)) }
+            }
+            SwitchRow("1-tap OTP / 2FA copy", "Detects verification codes cleanly", act.otp) {
+                scope.launch { preferences.updateActivities(act.copy(otp = it)) }
+            }
+            SlimGlassSlider(
+                label = "OTP clipboard auto-clear",
+                value = settings.otpAutoClearSeconds.toFloat(),
+                range = 0f..120f,
+                valueText = if (settings.otpAutoClearSeconds == 0) "Off" else "${settings.otpAutoClearSeconds}s",
+                step = 5f
+            ) {
+                scope.launch { preferences.updateOtpAutoClearSeconds(it.toInt()) }
+            }
+            SwitchRow("Notifications & quick-reply", "Inline reply + action buttons", act.notifications) {
+                scope.launch { preferences.updateActivities(act.copy(notifications = it)) }
+            }
+            SwitchRow("Timers & progress bars", "Clock timers, downloads & deliveries", act.timersAndProgress) {
+                scope.launch { preferences.updateActivities(act.copy(timersAndProgress = it)) }
+            }
+            SwitchRow("Charging & low battery", "Wattage banner + 20% / 10% alerts", act.chargingAndBattery) {
+                scope.launch { preferences.updateActivities(act.copy(chargingAndBattery = it)) }
+            }
+            SwitchRow("Bluetooth audio banners", "Device name & battery % when reported", act.bluetoothAudio) {
+                scope.launch { preferences.updateActivities(act.copy(bluetoothAudio = it)) }
             }
         }
 
-        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Per-App Notification Filter", fontWeight = FontWeight.SemiBold)
-                Text(
-                    "${settings.blockedNotificationPackages.size} apps muted from Shibma Island",
-                    fontSize = 12.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Button(onClick = { showAppPicker = true }, modifier = Modifier.fillMaxWidth()) {
-                    Text("Choose Allowed / Muted Apps")
-                }
+        GlassCard {
+            Text("Per-App Notification Filter", fontWeight = FontWeight.SemiBold)
+            Text(
+                "${settings.blockedNotificationPackages.size} apps muted from Shibma Island",
+                fontSize = 12.5.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Button(onClick = { showAppPicker = true }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+                Text("Choose Allowed / Muted Apps")
             }
         }
     }
@@ -669,11 +747,7 @@ private fun ActivitiesTab(settings: IslandSettings, preferences: IslandPreferenc
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             if (app.icon != null) {
-                                Image(
-                                    bitmap = app.icon.asImageBitmap(),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(30.dp).clip(CircleShape)
-                                )
+                                Image(bitmap = app.icon.asImageBitmap(), contentDescription = null, modifier = Modifier.size(30.dp).clip(CircleShape))
                             } else {
                                 Box(Modifier.size(30.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant))
                             }
@@ -682,17 +756,12 @@ private fun ActivitiesTab(settings: IslandSettings, preferences: IslandPreferenc
                                 Text(app.label, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(app.packageName, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            Checkbox(
-                                checked = allowed,
-                                onCheckedChange = { scope.launch { preferences.toggleBlockedPackage(app.packageName) } }
-                            )
+                            Checkbox(checked = allowed, onCheckedChange = { scope.launch { preferences.toggleBlockedPackage(app.packageName) } })
                         }
                     }
                 }
             },
-            confirmButton = {
-                TextButton(onClick = { showAppPicker = false }) { Text("Done") }
-            }
+            confirmButton = { TextButton(onClick = { showAppPicker = false }) { Text("Done") } }
         )
     }
 }
@@ -700,7 +769,6 @@ private fun ActivitiesTab(settings: IslandSettings, preferences: IslandPreferenc
 @Composable
 private fun PrivacyAndDiagnosticsTab(
     settings: IslandSettings,
-    preferences: IslandPreferences,
     activeStateLabel: String,
     isRunning: Boolean,
     onCheckUpdates: () -> Unit
@@ -719,83 +787,87 @@ private fun PrivacyAndDiagnosticsTab(
     ) {
         Text("Privacy & Diagnostics", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
 
-        // Privacy Promise Card
-        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Rounded.Shield, null, tint = MaterialTheme.colorScheme.primary)
-                    Text("Privacy Guarantee", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                }
-                Text(
-                    "• INTERNET is used ONLY to fetch synced lyrics from public APIs (LRCLIB, optional NetEase/KuGou).\n" +
-                        "• Enable Offline-Only mode in Lyrics to block all network calls completely.\n" +
-                        "• Zero accounts, zero analytics, zero ads, zero telemetry, zero cloud sync.\n" +
-                        "• OTP codes & notifications are processed strictly on-device in memory.",
-                    fontSize = 12.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    lineHeight = 18.sp
-                )
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                OutlinedButton(onClick = onCheckUpdates, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Check for updates on GitHub")
-                }
+        GlassCard {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Rounded.Shield, null, tint = MaterialTheme.colorScheme.primary)
+                Text("Privacy Guarantee", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            }
+            Text(
+                "• INTERNET is used ONLY to fetch synced lyrics from public APIs (LRCLIB, optional NetEase/KuGou).\n" +
+                    "• Enable Offline-Only mode in Lyrics to block all network calls completely.\n" +
+                    "• Zero accounts, zero analytics, zero ads, zero telemetry, zero cloud sync.\n" +
+                    "• OTP codes & notifications are processed strictly on-device in memory.",
+                fontSize = 12.5.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                lineHeight = 18.sp
+            )
+            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+            OutlinedButton(onClick = onCheckUpdates, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+                Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Check for updates on GitHub")
             }
         }
 
-        // Battery & Runtime Snapshot
-        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Rounded.BatterySaver, null, tint = MaterialTheme.colorScheme.primary)
-                    Text("Diagnostics & Battery Guard", fontWeight = FontWeight.SemiBold)
-                }
-                Text("Service running: $isRunning • Active state: $activeStateLabel", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("Power-save mode: $powerSave • Idle overlay detachment: Enabled", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("Offline-Only: ${settings.offlineOnly} • Mode: ${settings.islandMode.displayName}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        GlassCard {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Rounded.BatterySaver, null, tint = MaterialTheme.colorScheme.primary)
+                Text("Diagnostics & Battery Guard", fontWeight = FontWeight.SemiBold)
             }
+            Text("Service: $isRunning · State: $activeStateLabel · API ${Build.VERSION.SDK_INT}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("AGSL Optical Glass: ${Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU} · Cross-Window Blur: ${Build.VERSION.SDK_INT >= Build.VERSION_CODES.S}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Power-save: $powerSave · Offline-Only: ${settings.offlineOnly}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
-        // In-Memory Event Log
-        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("In-Memory Event Log (${logs.size})", fontWeight = FontWeight.SemiBold)
-                    Row {
-                        TextButton(onClick = {
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("ShibmaIslandLog", DiagnosticsLog.exportText()))
-                            Toast.makeText(context, "Log copied", Toast.LENGTH_SHORT).show()
-                        }) { Text("Copy") }
-                        TextButton(onClick = { DiagnosticsLog.clear() }) { Text("Clear") }
-                    }
+        GlassCard {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("In-Memory Event Log (${logs.size})", fontWeight = FontWeight.SemiBold)
+                Row {
+                    TextButton(onClick = {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("ShibmaIslandLog", DiagnosticsLog.exportText()))
+                        Toast.makeText(context, "Log copied", Toast.LENGTH_SHORT).show()
+                    }) { Text("Copy") }
+                    TextButton(onClick = { DiagnosticsLog.clear() }) { Text("Clear") }
                 }
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(180.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(MaterialTheme.colorScheme.background)
-                        .verticalScroll(rememberScrollState())
-                        .padding(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    if (logs.isEmpty()) {
-                        Text("No events recorded yet.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    } else {
-                        logs.forEach { entry ->
-                            Text(
-                                "${timeFmt.format(Date(entry.timestampMs))} [${entry.tag}] ${entry.message}",
-                                fontSize = 10.5.sp,
-                                fontFamily = FontFamily.Monospace,
-                                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f)
-                            )
-                        }
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(180.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.background)
+                    .verticalScroll(rememberScrollState())
+                    .padding(8.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                if (logs.isEmpty()) {
+                    Text("No events recorded yet.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    logs.forEach { entry ->
+                        Text(
+                            "${timeFmt.format(Date(entry.timestampMs))} [${entry.tag}] ${entry.message}",
+                            fontSize = 10.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f)
+                        )
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun GlassCard(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(0.6.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(20.dp))
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
     }
 }
 
@@ -853,23 +925,6 @@ private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onCheck
             Text(subtitle, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
-    }
-}
-
-@Composable
-private fun LabeledSlider(
-    label: String,
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    valueText: String,
-    onChange: (Float) -> Unit
-) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
-            Text(valueText, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
-        }
-        Slider(value = value, onValueChange = onChange, valueRange = range)
     }
 }
 

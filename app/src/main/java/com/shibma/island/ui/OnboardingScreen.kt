@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -46,6 +45,7 @@ import com.shibma.island.R
 import com.shibma.island.core.IslandMode
 import com.shibma.island.core.StartPreset
 import com.shibma.island.core.ThemeStyle
+import com.shibma.island.ui.components.ThemeSwatchCard
 
 @Composable
 fun OnboardingScreen(
@@ -55,6 +55,17 @@ fun OnboardingScreen(
     var selectedMode by remember { mutableStateOf(IslandMode.COMPANION) }
     var selectedPreset by remember { mutableStateOf(StartPreset.MEDIA_AND_CALLS) }
     var selectedTheme by remember { mutableStateOf(ThemeStyle.LIQUID_GLASS_DARK) }
+
+    val featuredThemes = listOf(
+        ThemeStyle.LIQUID_GLASS_DARK,
+        ThemeStyle.IOS_DYNAMIC_BLACK,
+        ThemeStyle.IOS_CLEAR_GLASS,
+        ThemeStyle.VIVO_ORIGIN_ISLAND,
+        ThemeStyle.REALME_MINI_CAPSULE,
+        ThemeStyle.REDMI_HYPER_ISLAND,
+        ThemeStyle.SAMSUNG_NOW_BAR,
+        ThemeStyle.MATERIAL_YOU
+    )
 
     Column(
         modifier = Modifier
@@ -68,9 +79,7 @@ fun OnboardingScreen(
             Image(
                 painter = painterResource(R.drawable.ic_launcher_art),
                 contentDescription = "Shibma Island",
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                modifier = Modifier.size(56.dp).clip(RoundedCornerShape(16.dp))
             )
             Column {
                 Text(
@@ -80,27 +89,24 @@ fun OnboardingScreen(
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    "Zero tracking • Offline-ready • Battery-first",
+                    "Real AGSL liquid glass · Offline-ready · Battery-first",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
 
-        // 1) Startup Mode
         SectionTitle(Icons.Rounded.Layers, "1. Choose Startup Mode")
         IslandMode.entries.forEach { mode ->
-            val selected = selectedMode == mode
             SelectableOptionCard(
                 title = mode.displayName,
                 subtitle = mode.subtitle,
-                selected = selected,
-                badge = if (mode == IslandMode.COMPANION) "OriginOS / One UI friendly" else "Universal cutout wrap",
+                selected = selectedMode == mode,
+                badge = if (mode == IslandMode.COMPANION) "OriginOS / One UI friendly" else "Auto-centered camera",
                 onClick = { selectedMode = mode }
             )
         }
 
-        // 2) Starting Preset
         SectionTitle(Icons.Rounded.MusicNote, "2. Starting Preset")
         StartPreset.entries.forEach { preset ->
             SelectableOptionCard(
@@ -111,55 +117,29 @@ fun OnboardingScreen(
             )
         }
 
-        // 3) Visual Theme
-        SectionTitle(Icons.Rounded.Palette, "3. Visual Theme")
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ThemeStyle.entries.forEach { theme ->
-                val selected = selectedTheme == theme
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(
-                            if (selected) MaterialTheme.colorScheme.primaryContainer
-                            else MaterialTheme.colorScheme.surfaceVariant
-                        )
-                        .border(
-                            width = if (selected) 1.5.dp else 0.5.dp,
-                            color = if (selected) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
-                            shape = RoundedCornerShape(14.dp)
-                        )
-                        .clickable {
+        SectionTitle(Icons.Rounded.Palette, "3. Island Style (More Inside)")
+        featuredThemes.chunked(2).forEach { pair ->
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                pair.forEach { theme ->
+                    ThemeSwatchCard(
+                        theme = theme,
+                        selected = selectedTheme == theme,
+                        customAccentArgb = 0xFF5EEAD4.toInt(),
+                        onClick = {
                             selectedTheme = theme
                             onThemePreview(theme)
-                        }
-                        .padding(vertical = 12.dp, horizontal = 8.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = when (theme) {
-                            ThemeStyle.LIQUID_GLASS_DARK -> "Glass\nDark"
-                            ThemeStyle.LIQUID_GLASS_LIGHT -> "Glass\nLight"
-                            ThemeStyle.MATERIAL_YOU -> "Material\nYou"
                         },
-                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 12.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        lineHeight = 15.sp
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
         }
 
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(4.dp))
 
         Button(
             onClick = { onFinish(selectedMode, selectedPreset, selectedTheme) },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp),
+            modifier = Modifier.fillMaxWidth().height(52.dp),
             shape = RoundedCornerShape(16.dp)
         ) {
             Text("Continue to Shibma Island", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)

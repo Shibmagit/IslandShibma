@@ -14,8 +14,8 @@ import org.junit.Test
 class CutoutMathTest {
 
     @Test
-    fun companionModeRespectsHorizontalClamping() {
-        val cfg = CutoutConfig(companionXDp = 900f, companionYDp = 64f, widthDp = 160f)
+    fun companionModeUsesCenterGravityAndRespectsVerticalDock() {
+        val cfg = CutoutConfig(companionXDp = 12f, companionYDp = 64f, widthDp = 160f)
         val p = CutoutMath.computePlacement(
             mode = IslandMode.COMPANION,
             config = cfg,
@@ -27,14 +27,15 @@ class CutoutMathTest {
             isExpanded = false
         )
         assertFalse(p.isHiddenByOrientation)
-        assertTrue(p.xPx + p.widthPx <= 1080)
+        assertTrue(p.useCenterGravity)
+        assertEquals(36, p.xPx)
         assertEquals(192, p.yPx)
     }
 
     @Test
-    fun fullIslandCentersAroundDetectedCutout() {
-        val cutout = CutoutRect(left = 500, top = 12, right = 580, bottom = 92)
-        val cfg = CutoutConfig(preset = CutoutPreset.AUTO_DETECT, widthDp = 160f, offsetXDp = 0f, offsetYDp = 0f)
+    fun fullIslandLocksCenterGravityBehindCenterCamera() {
+        val cutout = CutoutRect(left = 500, top = 16, right = 580, bottom = 96)
+        val cfg = CutoutConfig(preset = CutoutPreset.AUTO_DETECT, widthDp = 156f, heightDp = 36f, offsetXDp = 0f, offsetYDp = 0f)
         val p = CutoutMath.computePlacement(
             mode = IslandMode.FULL_ISLAND,
             config = cfg,
@@ -45,8 +46,38 @@ class CutoutMathTest {
             isLandscape = false,
             isExpanded = false
         )
-        assertEquals(cutout.centerX, p.xPx + p.widthPx / 2)
-        assertEquals(cutout.top, p.yPx)
+        assertTrue(p.useCenterGravity)
+        assertEquals(0, p.xPx)
+        // Pill height = 36*3 = 108px, camera centerY = 56px -> clamped safely above top edge
+        assertTrue(p.yPx in 0..30)
+    }
+
+    @Test
+    fun rejectsBrokenOrSideWaterfallCutoutRect() {
+        // Fake giant waterfall rect reported by some OEMs on left edge
+        val giant = CutoutRect(left = 0, top = 0, right = 1080, bottom = 600)
+        assertFalse(CutoutMath.isValidTopCutout(giant, 1080))
+        // Empty rect
+        assertFalse(CutoutMath.isValidTopCutout(CutoutRect(0, 0, 0, 0), 1080))
+        // Valid iQOO Z10x style center punch-hole
+        assertTrue(CutoutMath.isValidTopCutout(CutoutRect(504, 18, 576, 90), 1080))
+    }
+
+    @Test
+    fun rightPunchHoleUsesRightGravity() {
+        val cfg = CutoutConfig(preset = CutoutPreset.RIGHT_PUNCH_HOLE)
+        val p = CutoutMath.computePlacement(
+            mode = IslandMode.FULL_ISLAND,
+            config = cfg,
+            screenWidthPx = 1080,
+            screenHeightPx = 2400,
+            density = 3f,
+            detectedCutout = null,
+            isLandscape = false,
+            isExpanded = false
+        )
+        assertFalse(p.useCenterGravity)
+        assertTrue(p.useRightGravity)
     }
 
     @Test
@@ -79,6 +110,7 @@ class CutoutMathTest {
             isExpanded = false
         )
         assertFalse(p.isHiddenByOrientation)
+        assertFalse(p.useCenterGravity)
         assertTrue(p.xPx < 100)
     }
 }

@@ -6,7 +6,11 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.WindowInsets
 import android.widget.Toast
+import androidx.core.view.ViewCompat
+import com.shibma.island.system.CutoutMath
+import com.shibma.island.system.CutoutRect
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -52,6 +56,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+
+        window.decorView.post { syncCutoutFromActivity() }
 
         val prefs = IslandApplication.instance.preferences
 
@@ -117,10 +123,47 @@ class MainActivity : ComponentActivity() {
                             runCatching {
                                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                             }
-                        }
+                        },
+                        onSnapBehindCamera = { syncCutoutFromActivity(forceToast = true) }
                     )
                 }
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        window.decorView.post { syncCutoutFromActivity() }
+    }
+
+    private fun syncCutoutFromActivity(forceToast: Boolean = false) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
+        val insets = window.decorView.rootWindowInsets ?: return
+        val cutout = insets.displayCutout ?: run {
+            if (forceToast) Toast.makeText(this, "No hardware cutout reported — using centered fallback", Toast.LENGTH_SHORT).show()
+            IslandOverlayService.syncCutout(this, null)
+            return
+        }
+        val rect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            cutout.boundingRectTop
+        } else {
+            cutout.boundingRects.firstOrNull { !it.isEmpty }
+        }
+        if (rect != null && !rect.isEmpty) {
+            val screenW = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                windowManager.currentWindowMetrics.bounds.width()
+            } else resources.displayMetrics.widthPixels
+            val parsed = CutoutRect(rect.left, rect.top, rect.right, rect.bottom)
+            if (CutoutMath.isValidTopCutout(parsed, screenW)) {
+                IslandOverlayService.syncCutout(this, parsed)
+                if (forceToast) {
+                    Toast.makeText(this, "Snapped to camera cutout (y=${parsed.top}..${parsed.bottom}px)", Toast.LENGTH_SHORT).show()
+                }
+                return
+            }
+        }
+        if (forceToast) {
+            Toast.makeText(this, "Centered around top camera position", Toast.LENGTH_SHORT).show()
         }
     }
 

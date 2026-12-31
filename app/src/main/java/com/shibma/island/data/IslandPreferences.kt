@@ -53,6 +53,11 @@ class IslandPreferences(private val context: Context) {
         val COMPANION_Y = floatPreferencesKey("companion_y")
         val ROTATION_DOCK = stringPreferencesKey("rotation_dock")
 
+        val GLASS_OPACITY = floatPreferencesKey("glass_opacity")
+        val GLASS_REFRACTION = floatPreferencesKey("glass_refraction")
+        val GLASS_BLUR = intPreferencesKey("glass_blur")
+        val CUSTOM_ACCENT = intPreferencesKey("custom_accent")
+
         val ACT_CALLS = booleanPreferencesKey("act_calls")
         val ACT_OTP = booleanPreferencesKey("act_otp")
         val ACT_NOTIFICATIONS = booleanPreferencesKey("act_notifications")
@@ -103,6 +108,10 @@ class IslandPreferences(private val context: Context) {
                 companionYDp = prefs[Keys.COMPANION_Y] ?: 52f,
                 rotationDockMode = rotationDock
             ),
+            glassOpacity = prefs[Keys.GLASS_OPACITY] ?: 0.72f,
+            glassRefraction = prefs[Keys.GLASS_REFRACTION] ?: 0.95f,
+            glassBlurRadius = prefs[Keys.GLASS_BLUR] ?: 34,
+            customAccentArgb = prefs[Keys.CUSTOM_ACCENT] ?: 0xFF5EEAD4.toInt(),
             enabledActivities = EnabledActivities(
                 calls = prefs[Keys.ACT_CALLS] ?: true,
                 otp = prefs[Keys.ACT_OTP] ?: true,
@@ -160,6 +169,18 @@ class IslandPreferences(private val context: Context) {
 
     suspend fun updateTheme(theme: ThemeStyle) {
         context.islandDataStore.edit { it[Keys.THEME_STYLE] = theme.name }
+    }
+
+    suspend fun updateGlassOptics(opacity: Float, refraction: Float, blurRadius: Int) {
+        context.islandDataStore.edit { p ->
+            p[Keys.GLASS_OPACITY] = opacity.coerceIn(0.18f, 1f)
+            p[Keys.GLASS_REFRACTION] = refraction.coerceIn(0f, 1.8f)
+            p[Keys.GLASS_BLUR] = blurRadius.coerceIn(0, 80)
+        }
+    }
+
+    suspend fun updateCustomAccent(argb: Int) {
+        context.islandDataStore.edit { it[Keys.CUSTOM_ACCENT] = argb }
     }
 
     suspend fun updateOfflineOnly(offlineOnly: Boolean) {

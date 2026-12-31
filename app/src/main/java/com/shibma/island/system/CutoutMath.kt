@@ -4,6 +4,7 @@ import com.shibma.island.core.CutoutConfig
 import com.shibma.island.core.CutoutPreset
 import com.shibma.island.core.IslandMode
 import com.shibma.island.core.RotationDockMode
+import kotlin.math.abs
 
 data class PillPlacement(
     val xPx: Int,
@@ -11,6 +12,8 @@ data class PillPlacement(
     val widthPx: Int,
     val heightPx: Int,
     val cornerRadiusPx: Float,
+    val useCenterGravity: Boolean = true,
+    val useRightGravity: Boolean = false,
     val isHiddenByOrientation: Boolean = false
 )
 
@@ -27,10 +30,29 @@ data class CutoutRect(
 }
 
 /**
- * Pure Kotlin geometry math for both Companion Mode and Full Island Mode.
- * Unit-testable without Android dependencies.
+ * Pure Kotlin geometry & camera-centering math for both Companion Mode and Full Island Mode.
+ *
+ * Uses CENTER_HORIZONTAL WindowManager gravity for all centered punch-holes so the pill
+ * stays PERFECTLY centered behind the camera regardless of lyric text length or expanded width!
  */
 object CutoutMath {
+
+    /**
+     * Guards against broken/waterfall side rects sometimes reported by OEM DisplayCutout APIs.
+     * Only accepts cutouts that sit inside the top edge and have realistic camera dimensions.
+     */
+    fun isValidTopCutout(rect: CutoutRect?, screenWidthPx: Int): Boolean {
+        if (rect == null || rect.width <= 0 || rect.height <= 0) return false
+        if (rect.top > rect.bottom) return false
+        if (rect.height > (screenWidthPx * 0.25f).toInt()) return false
+        if (rect.width > (screenWidthPx * 0.65f).toInt()) return false
+        return rect.top < 220
+    }
+
+    fun isNearScreenCenter(rect: CutoutRect, screenWidthPx: Int): Boolean {
+        val screenCenter = screenWidthPx / 2
+        return abs(rect.centerX - screenCenter) <= (screenWidthPx * 0.14f).toInt()
+    }
 
     fun computePlacement(
         mode: IslandMode,
@@ -45,60 +67,98 @@ object CutoutMath {
         val safeDensity = density.coerceAtLeast(0.5f)
         if (isLandscape && config.rotationDockMode == RotationDockMode.AUTO_HIDE_LANDSCAPE) {
             return PillPlacement(
-                xPx = 0,
-                yPx = 0,
-                widthPx = 0,
-                heightPx = 0,
-                cornerRadiusPx = 0f,
+                xPx = 0, yPx = 0, widthPx = 0, heightPx = 0, cornerRadiusPx = 0f,
                 isHiddenByOrientation = true
             )
         }
 
         val targetWidthDp = if (isExpanded) {
-            ((screenWidthPx / safeDensity) - 24f).coerceIn(260f, 380f)
+            ((screenWidthPx / safeDensity) - 20f).coerceIn(280f, 392f)
         } else {
-            config.widthDp.coerceIn(92f, 340f)
+            config.widthDp.coerceIn(96f, 340f)
         }
-        val widthPx = (targetWidthDp * safeDensity).toInt().coerceAtMost(screenWidthPx - 16)
+        val widthPx = (targetWidthDp * safeDensity).toInt().coerceAtMost((screenWidthPx - 16).coerceAtLeast(64))
         val heightPx = (config.heightDp.coerceIn(28f, 64f) * safeDensity).toInt()
         val cornerPx = config.cornerRadiusDp.coerceIn(8f, 48f) * safeDensity
 
-        val baseX: Int
-        val baseY: Int
+        val validCutout = if (isValidTopCutout(detectedCutout, screenWidthPx)) detectedCutout else null
 
         if (mode == IslandMode.COMPANION) {
-            val defaultY = if (detectedCutout != null && detectedCutout.bottom > 0) {
-                detectedCutout.bottom + (8f * safeDensity).toInt()
+            val defaultY = if (validCutout != null) {
+                validCutout.bottom + (8f * safeDensity).toInt()
             } else {
-                (config.companionYDp * safeDensity).toInt()
+                (44f * safeDensity).toInt()
             }
             val offsetX = (config.companionXDp * safeDensity).toInt()
-            val offsetY = (config.companionYDp * safeDensity).toInt()
-            baseX = ((screenWidthPx - widthPx) / 2) + offsetX
-            baseY = if (config.companionYDp > 0f) offsetY else defaultY
-        } else {
-            val anchor = resolveAnchorRect(config.preset, detectedCutout, screenWidthPx, safeDensity)
-            val dx = (config.offsetXDp * safeDensity).toInt()
-            val dy = (config.offsetYDp * safeDensity).toInt()
-            baseX = if (isLandscape && config.rotationDockMode == RotationDockMode.DOCK_SIDE) {
-                (12f * safeDensity).toInt() + dx
+            val yPx = if (config.companionYDp > 0f) {
+                (config.companionYDp * safeDensity).toInt()
             } else {
-                (anchor.centerX - widthPx / 2) + dx
+                defaultY
             }
-            baseY = if (isLandscape && config.rotationDockMode == RotationDockMode.DOCK_SIDE) {
-                ((screenHeightPx - heightPx) / 2) + dy
-            } else {
-                anchor.top + dy
-            }
+            val maxY = (screenHeightPx - heightPx).coerceAtLeast(0)
+            return PillPlacement(
+                xPx = offsetX,
+                yPx = yPx.coerceIn(0, maxY),
+                widthPx = widthPx,
+                heightPx = heightPx,
+                cornerRadiusPx = cornerPx,
+                useCenterGravity = true,
+                useRightGravity = false,
+                isHiddenByOrientation = false
+            )
         }
 
-        val clamped = clampBounds(baseX, baseY, widthPx, heightPx, screenWidthPx, screenHeightPx)
+        // Full Island Mode
+        val dx = (config.offsetXDp * safeDensity).toInt()
+        val dy = (config.offsetYDp * safeDensity).toInt()
+
+        if (isLandscape && config.rotationDockMode == RotationDockMode.DOCK_SIDE) {
+            val sideX = (10f * safeDensity).toInt() + dx
+            val sideY = ((screenHeightPx - heightPx) / 2) + dy
+            val clamped = clampBounds(sideX, sideY, widthPx, heightPx, screenWidthPx, screenHeightPx)
+            return PillPlacement(
+                xPx = clamped.first,
+                yPx = clamped.second,
+                widthPx = widthPx,
+                heightPx = heightPx,
+                cornerRadiusPx = cornerPx,
+                useCenterGravity = false,
+                useRightGravity = false
+            )
+        }
+
+        val anchor = resolveAnchorRect(config.preset, validCutout, screenWidthPx, safeDensity)
+        val useCenter = when {
+            config.preset == CutoutPreset.LEFT_PUNCH_HOLE -> false
+            config.preset == CutoutPreset.RIGHT_PUNCH_HOLE -> false
+            config.preset == CutoutPreset.AUTO_DETECT -> validCutout == null || isNearScreenCenter(validCutout, screenWidthPx)
+            else -> config.preset.isCentered
+        }
+        val useRight = config.preset == CutoutPreset.RIGHT_PUNCH_HOLE
+
+        // Vertically center the pill right around the camera cutout center when wrapping!
+        val cameraCenterY = if (validCutout != null) {
+            validCutout.centerY
+        } else {
+            (22f * safeDensity).toInt()
+        }
+        val centeredY = (cameraCenterY - heightPx / 2).coerceAtLeast((3f * safeDensity).toInt())
+        val finalY = (centeredY + dy).coerceIn(0, (screenHeightPx - heightPx).coerceAtLeast(0))
+
+        val finalX = when {
+            useCenter -> dx
+            useRight -> ((screenWidthPx - anchor.right).coerceAtLeast(8) - dx).coerceAtLeast(0)
+            else -> (anchor.left + dx).coerceIn(0, (screenWidthPx - widthPx).coerceAtLeast(0))
+        }
+
         return PillPlacement(
-            xPx = clamped.first,
-            yPx = clamped.second,
+            xPx = finalX,
+            yPx = finalY,
             widthPx = widthPx,
             heightPx = heightPx,
             cornerRadiusPx = cornerPx,
+            useCenterGravity = useCenter,
+            useRightGravity = useRight,
             isHiddenByOrientation = false
         )
     }
@@ -122,21 +182,31 @@ object CutoutMath {
         screenWidthPx: Int,
         density: Float
     ): CutoutRect {
-        if (preset == CutoutPreset.AUTO_DETECT && detectedCutout != null && detectedCutout.width > 0) {
-            return detectedCutout
+        if (preset == CutoutPreset.AUTO_DETECT && isValidTopCutout(detectedCutout, screenWidthPx)) {
+            return detectedCutout!!
         }
-        val top = (6f * density).toInt()
+        val top = (8f * density).toInt()
         val height = (28f * density).toInt()
         return when (preset) {
             CutoutPreset.LEFT_PUNCH_HOLE -> {
-                val left = (20f * density).toInt()
+                val left = (16f * density).toInt()
                 val w = (28f * density).toInt()
                 CutoutRect(left, top, left + w, top + height)
             }
+            CutoutPreset.RIGHT_PUNCH_HOLE -> {
+                val w = (28f * density).toInt()
+                val right = screenWidthPx - (16f * density).toInt()
+                CutoutRect(right - w, top, right, top + height)
+            }
             CutoutPreset.DUAL_PILL -> {
-                val w = (72f * density).toInt()
+                val w = (76f * density).toInt()
                 val left = (screenWidthPx - w) / 2
                 CutoutRect(left, top, left + w, top + height)
+            }
+            CutoutPreset.COMPACT_HOLE -> {
+                val w = (22f * density).toInt()
+                val left = (screenWidthPx - w) / 2
+                CutoutRect(left, top, left + w, top + (22f * density).toInt())
             }
             CutoutPreset.TEARDROP_NOTCH -> {
                 val w = (54f * density).toInt()
