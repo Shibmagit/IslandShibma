@@ -1,10 +1,12 @@
 package com.shibma.island
 
 import com.shibma.island.core.AppThemeStyle
+import com.shibma.island.core.IslandActivity
 import com.shibma.island.core.IslandMode
 import com.shibma.island.core.IslandSettings
 import com.shibma.island.core.LyricPlacement
 import com.shibma.island.core.ThemeStyle
+import com.shibma.island.core.TrackInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -67,5 +69,23 @@ class IslandSettingsLogicTest {
         assertTrue(s.hideDuplicateSongInfo)
         assertFalse(s.showLyricAlbumArt)
         assertTrue(s.showLyricSoundwave)
+    }
+
+    @Test
+    fun hideDuplicateSongInfoAlwaysHidesCompanionMediaPillEvenBeforeLyricsLoad() {
+        val mediaNoLyrics = IslandActivity.MediaAndLyrics(
+            track = TrackInfo("k1", "Song", "Artist", "", "com.spotify.music", 180_000L, 10_000L, 0L, 1f, true),
+            lyrics = null,
+            activeLineIndex = -1
+        )
+        val otp = IslandActivity.OtpAlert("o1", "482913", "Messages", "OTP 482913")
+        val settings = IslandSettings(islandMode = IslandMode.COMPANION, hideDuplicateSongInfo = true)
+
+        assertTrue(settings.shouldHideMainCompanionPill(mediaNoLyrics, isExpanded = false))
+        assertFalse(settings.shouldHideMainCompanionPill(mediaNoLyrics, isExpanded = true))
+        assertFalse(settings.shouldHideMainCompanionPill(otp, isExpanded = false))
+        assertFalse(settings.copy(islandMode = IslandMode.FULL_ISLAND).shouldHideMainCompanionPill(mediaNoLyrics, isExpanded = false))
+        assertFalse(settings.copy(hideDuplicateSongInfo = false).shouldHideMainCompanionPill(mediaNoLyrics, isExpanded = false))
+        assertEquals(212f, settings.lyricCustomYDp, 0.01f)
     }
 }

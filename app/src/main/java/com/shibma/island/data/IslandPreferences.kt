@@ -142,7 +142,7 @@ class IslandPreferences(private val context: Context) {
                 ?: com.shibma.island.core.LyricDisplayMode.WORD_BY_WORD,
             lyricLeadOffsetMs = (prefs[Keys.LYRIC_LEAD_MS] ?: 200).toLong(),
             lyricCustomXDp = prefs[Keys.LYRIC_CUSTOM_X] ?: 0f,
-            lyricCustomYDp = prefs[Keys.LYRIC_CUSTOM_Y] ?: 104f,
+            lyricCustomYDp = prefs[Keys.LYRIC_CUSTOM_Y] ?: 212f,
             hideDuplicateSongInfo = prefs[Keys.HIDE_DUP_SONG_INFO] ?: false,
             showLyricAlbumArt = prefs[Keys.SHOW_LYRIC_ART] ?: true,
             showLyricSoundwave = prefs[Keys.SHOW_LYRIC_WAVE] ?: true,

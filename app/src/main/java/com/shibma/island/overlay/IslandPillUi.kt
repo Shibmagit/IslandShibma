@@ -419,9 +419,9 @@ fun IslandPillOverlay(
     } else Modifier
 
     val effectiveOpacity = if (isAboveStatusBar && settings.islandMode == IslandMode.FULL_ISLAND && !expanded) {
-        palette.baseOpacity.coerceAtLeast(0.95f)
+        palette.baseOpacity.coerceAtLeast(0.96f)
     } else {
-        palette.baseOpacity.coerceAtLeast(if (expanded) 0.90f else 0.84f)
+        palette.baseOpacity.coerceAtLeast(if (palette.isDark) 0.94f else 0.90f)
     }
 
     Box(
@@ -530,7 +530,8 @@ fun FloatingLyricsOverlayPill(
     maxWidthDp: Dp,
     tiltAngleRad: Float?,
     progressMsFlow: StateFlow<Long>,
-    onTapExpand: () -> Unit
+    onTapExpand: () -> Unit,
+    onSwipeHide: () -> Unit = {}
 ) {
     val lyrics = media.lyrics ?: return
     val line = lyrics.lines.getOrNull(media.activeLineIndex) ?: return
@@ -539,25 +540,91 @@ fun FloatingLyricsOverlayPill(
     val systemDark = isSystemInDarkTheme()
     val palette = glassPaletteFor(settings.themeStyle, systemDark, settings.customAccentArgb, settings.glassOpacity, settings.glassRefraction, settings.glassBlurRadius)
     val accent = if (settings.showExpandedAlbumTint && !palette.isGlyphDotted) Color(media.track.dominantColorArgb) else palette.accent
-    val shape = RoundedCornerShape(50)
+    val shape = RoundedCornerShape(18.dp)
     val fontFamily = if (palette.isGlyphDotted) FontFamily.Monospace else FontFamily.SansSerif
     val showArt = settings.showLyricAlbumArt
     val showWave = settings.showLyricSoundwave
 
+    val scope = rememberCoroutineScope()
+    val swipeX = remember(media.track.trackKey) { Animatable(0f) }
+    val swipeY = remember(media.track.trackKey) { Animatable(0f) }
+    val swipeAlpha = remember(media.track.trackKey) { Animatable(1f) }
+    val latestTap by rememberUpdatedState(onTapExpand)
+    val latestHide by rememberUpdatedState(onSwipeHide)
+
+    val pillGesture = Modifier.pointerInput(media.track.trackKey) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = true)
+            val tracker = VelocityTracker()
+            tracker.addPosition(down.uptimeMillis, down.position)
+            val slop = viewConfiguration.touchSlop
+            var accum = Offset.Zero
+            var isSwipe = false
+            var isTap = false
+
+            while (true) {
+                val ev = awaitPointerEvent()
+                val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                if (ch.isConsumed) return@awaitEachGesture
+                if (ch.changedToUpIgnoreConsumed()) { isTap = !isSwipe; break }
+                accum += ch.positionChange()
+                tracker.addPosition(ch.uptimeMillis, ch.position)
+                if (!isSwipe && accum.getDistance() > slop * 1.1f) { isSwipe = true; break }
+            }
+
+            if (isSwipe) {
+                var dx = accum.x; var dy = accum.y
+                drag(down.id) { ch ->
+                    val d = ch.positionChange()
+                    dx += d.x; dy += d.y
+                    tracker.addPosition(ch.uptimeMillis, ch.position)
+                    scope.launch {
+                        swipeX.snapTo((dx * 0.55f).coerceIn(-140f, 140f))
+                        swipeY.snapTo((dy * 0.45f).coerceIn(-70f, 28f))
+                    }
+                    ch.consume()
+                }
+                val vel = tracker.calculateVelocity()
+                val dismissUp = dy < -slop * 2f || vel.y < -420f
+                val dismissSide = abs(dx) > slop * 2.4f || abs(vel.x) > 480f
+                if (dismissUp || dismissSide) {
+                    scope.launch {
+                        if (dismissSide) swipeX.animateTo(if (dx >= 0) 110f else -110f, tween(120))
+                        else swipeY.animateTo(-56f, tween(120))
+                        swipeAlpha.animateTo(0f, tween(100))
+                        latestHide()
+                    }
+                } else {
+                    scope.launch {
+                        swipeX.animateTo(0f, spring(stiffness = Spring.StiffnessMedium))
+                        swipeY.animateTo(0f, spring(stiffness = Spring.StiffnessMedium))
+                    }
+                }
+            } else if (isTap) {
+                latestTap()
+            }
+        }
+    }
+
     Box(
         modifier = Modifier
-            .widthIn(min = 84.dp, max = maxWidthDp)
+            .graphicsLayer {
+                translationX = swipeX.value
+                translationY = swipeY.value
+                alpha = swipeAlpha.value.coerceIn(0f, 1f)
+            }
+            .widthIn(max = maxWidthDp)
             .clip(shape)
-            .clickable { onTapExpand() }
+            .then(pillGesture)
     ) {
         if (palette.useOpticalLiquidGlass && settings.glassOptions.enabled) {
             LiquidGlassSurfaceLayer(
                 modifier = Modifier.matchParentSize(),
-                cornerRadiusDp = 24.dp,
+                cornerRadiusDp = 18.dp,
                 tintColor = palette.pillBackground,
                 accentColor = accent,
                 isDark = palette.isDark,
-                glassOpacity = palette.baseOpacity.coerceAtLeast(0.88f),
+                glassOpacity = palette.baseOpacity.coerceAtLeast(if (palette.isDark) 0.94f else 0.90f),
                 refractionStrength = palette.refractionStrength,
                 options = settings.glassOptions,
                 timeSeconds = 0f,
@@ -567,13 +634,13 @@ fun FloatingLyricsOverlayPill(
             Box(
                 Modifier
                     .matchParentSize()
-                    .background(palette.pillBackground.copy(alpha = palette.baseOpacity.coerceAtLeast(0.94f)))
+                    .background(palette.pillBackground.copy(alpha = palette.baseOpacity.coerceAtLeast(0.95f)))
                     .border(palette.borderWidthDp.dp, palette.pillBorder, shape)
             )
         }
 
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -588,7 +655,7 @@ fun FloatingLyricsOverlayPill(
                 dimColor = palette.pillSubtext.copy(alpha = 0.72f),
                 accentColor = accent,
                 fontFamily = fontFamily,
-                fontSizeSp = 12.2f,
+                fontSizeSp = 12f,
                 modifier = Modifier.weight(1f, fill = false)
             )
             if (showWave) SoundWaveIndicator(isPlaying = media.track.isPlaying, color = accent)
@@ -612,11 +679,11 @@ private fun WordSyncedText(
 ) {
     when (displayMode) {
         LyricDisplayMode.LINE_BY_LINE -> {
-            Text(line.text, color = activeColor, fontSize = fontSizeSp.sp, fontWeight = FontWeight.Medium, fontFamily = fontFamily, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, modifier = modifier)
+            Text(line.text, color = activeColor, fontSize = fontSizeSp.sp, fontWeight = FontWeight.Medium, fontFamily = fontFamily, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
         }
         LyricDisplayMode.SINGLE_WORD_PULSE -> {
             val slice = WordSyncHelper.resolveActiveWord(line, nextLineTs, posMs, combinedOffsetMs)
-            Text(WordSyncHelper.shortWindow(slice, 3).ifBlank { line.text }, color = accentColor, fontSize = fontSizeSp.sp, fontWeight = FontWeight.SemiBold, fontFamily = fontFamily, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, modifier = modifier)
+            Text(WordSyncHelper.shortWindow(slice, 3).ifBlank { line.text }, color = accentColor, fontSize = fontSizeSp.sp, fontWeight = FontWeight.SemiBold, fontFamily = fontFamily, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
         }
         LyricDisplayMode.WORD_BY_WORD -> {
             val slice = WordSyncHelper.resolveActiveWord(line, nextLineTs, posMs, combinedOffsetMs)
@@ -624,14 +691,14 @@ private fun WordSyncedText(
                 slice.words.forEachIndexed { idx, word ->
                     val style = when {
                         idx < slice.activeWordIndex -> SpanStyle(color = activeColor, fontWeight = FontWeight.Medium)
-                        idx == slice.activeWordIndex -> SpanStyle(color = accentColor, fontWeight = FontWeight.SemiBold)
-                        else -> SpanStyle(color = dimColor, fontWeight = FontWeight.Medium)
+                        idx == slice.activeWordIndex -> SpanStyle(color = accentColor, fontWeight = FontWeight.Bold)
+                        else -> SpanStyle(color = dimColor, fontWeight = FontWeight.Normal)
                     }
                     withStyle(style) { append(word) }
                     if (idx < slice.words.lastIndex) append(" ")
                 }
             }
-            Text(annotated, fontSize = fontSizeSp.sp, fontFamily = fontFamily, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, modifier = modifier)
+            Text(annotated, fontSize = fontSizeSp.sp, fontFamily = fontFamily, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
         }
     }
 }
@@ -865,7 +932,7 @@ private fun ExpandedMediaLyricsCard(
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
                     if (isActive && lyricDisplayMode != LyricDisplayMode.LINE_BY_LINE) {
-                        WordSyncedText(line, lyrics.lines.getOrNull(idx + 1)?.timestampMs, currentPosMs, lyrics.offsetMs + media.lyricOffsetMs + lyricLeadOffsetMs, LyricDisplayMode.WORD_BY_WORD, palette.pillText, palette.pillSubtext.copy(alpha = 0.55f), accent, fontFamily, 13f)
+                        WordSyncedText(line, lyrics.lines.getOrNull(idx + 1)?.timestampMs, currentPosMs, lyrics.offsetMs + media.lyricOffsetMs + lyricLeadOffsetMs, LyricDisplayMode.WORD_BY_WORD, palette.pillText, palette.pillSubtext.copy(alpha = 0.70f), accent, fontFamily, 13f)
                     } else {
                         Text(line.text, color = if (isActive) palette.pillText else palette.pillSubtext.copy(alpha = 0.56f), fontSize = if (isActive) 13.sp else 11.5.sp, fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal, fontFamily = fontFamily, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }

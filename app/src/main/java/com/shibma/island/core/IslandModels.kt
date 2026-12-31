@@ -369,7 +369,7 @@ data class IslandSettings(
     val lyricDisplayMode: LyricDisplayMode = LyricDisplayMode.WORD_BY_WORD,
     val lyricLeadOffsetMs: Long = 200L,
     val lyricCustomXDp: Float = 0f,
-    val lyricCustomYDp: Float = 104f,
+    val lyricCustomYDp: Float = 212f,
     val hideDuplicateSongInfo: Boolean = false,
     val showLyricAlbumArt: Boolean = true,
     val showLyricSoundwave: Boolean = true,
@@ -387,7 +387,7 @@ data class IslandSettings(
     val otpAutoClearSeconds: Int = 45,
     val standbyModeEnabled: Boolean = true,
     val cutoutConfig: CutoutConfig = CutoutConfig(),
-    val glassOpacity: Float = 0.90f,
+    val glassOpacity: Float = 0.72f,
     val glassRefraction: Float = 0.95f,
     val glassBlurRadius: Int = 34,
     val customAccentArgb: Int = 0xFF5EEAD4.toInt(),
@@ -400,4 +400,11 @@ data class IslandSettings(
             IslandMode.COMPANION -> showLyricsInCompanion
             IslandMode.FULL_ISLAND -> showLyricsInFullMode
         }
+
+    fun shouldHideMainCompanionPill(active: IslandActivity, isExpanded: Boolean): Boolean {
+        return islandMode == IslandMode.COMPANION &&
+            hideDuplicateSongInfo &&
+            !isExpanded &&
+            active is IslandActivity.MediaAndLyrics
+    }
 }

@@ -93,17 +93,16 @@ object LiquidGlassEngine {
             float gradR = min(r * 1.45, min(halfSize.x, halfSize.y));
             float2 grad = gradSdRoundedRect(p, halfSize, gradR);
 
-            // High-legibility Apple smoked/frosted glass core (prevents background text/icon bleed-through)
-            float t = clamp(uGlassOpacity, 0.0, 1.0);
+            // High-legibility Apple smoked/frosted glass core (crisp over bright icons & text!)
             float coreAlpha = clamp(
-                (uIsDark > 0.5 ? mix(0.78, 0.98, t) : mix(0.82, 0.98, t)) + 0.015 * lensCurve,
-                0.78,
+                uGlassOpacity * (uIsDark > 0.5 ? (0.94 + 0.05 * lensCurve) : (0.90 + 0.08 * lensCurve)),
+                uIsDark > 0.5 ? 0.86 : 0.82,
                 0.99
             );
             float2 uv = fragCoord / max(uSize, float2(1.0));
             half3 lit = uTintColor.rgb;
-            lit += half3((1.0 - uv.y) * (uIsDark > 0.5 ? 0.07 : 0.12));
-            lit *= half(1.0 - innerLip * (uIsDark > 0.5 ? 0.20 : 0.08));
+            lit += half3((1.0 - uv.y) * (uIsDark > 0.5 ? 0.032 : 0.075));
+            lit *= half(1.0 - innerLip * (uIsDark > 0.5 ? 0.22 : 0.08));
 
             if (uEnableDirectional > 0.5) {
                 float2 lNorm = float2(cos(uReflectionAngle), sin(uReflectionAngle));
@@ -249,7 +248,7 @@ fun LiquidGlassSurfaceLayer(
             shader.setFloatUniform("uRefraction", refractionStrength.coerceIn(0f, 1.8f))
             shader.setFloatUniform("uReflectionAngle", activeAngle)
             shader.setFloatUniform("uReflectionFalloff", options.reflectionFalloff.coerceIn(1.0f, 4.5f))
-            shader.setFloatUniform("uGlassOpacity", glassOpacity.coerceIn(0.45f, 1f))
+            shader.setFloatUniform("uGlassOpacity", glassOpacity.coerceIn(if (isDark) 0.82f else 0.78f, 1f))
             shader.setFloatUniform("uIsDark", if (isDark) 1f else 0f)
             shader.setFloatUniform("uEnableDirectional", if (options.directionalReflection) 1f else 0f)
             shader.setFloatUniform("uEnableAmbient", if (options.ambientReflection) 1f else 0f)
@@ -265,7 +264,7 @@ fun LiquidGlassSurfaceLayer(
         Canvas(modifier = modifier.fillMaxSize()) {
             val r = cornerRadiusDp.toPx().coerceAtMost(minOf(size.width, size.height) / 2f)
             val cr = CornerRadius(r, r)
-            drawRoundRect(color = tintColor.copy(alpha = glassOpacity.coerceIn(0.82f, 0.98f)), cornerRadius = cr)
+            drawRoundRect(color = tintColor.copy(alpha = glassOpacity.coerceIn(if (isDark) 0.86f else 0.82f, 0.99f)), cornerRadius = cr)
             drawRoundRect(
                 brush = Brush.verticalGradient(0f to Color.White.copy(alpha = if (isDark) 0.16f else 0.45f), 0.35f to Color.Transparent),
                 cornerRadius = cr

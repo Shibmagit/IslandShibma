@@ -586,6 +586,13 @@ private fun IslandConfigTab(
                 ) {
                     scope.launch { preferences.updateCompanionCentered(it) }
                 }
+                SwitchRow(
+                    "Hide duplicate song info (Lyrics Only)",
+                    "Removes the extra song-title pill between your native OS island and floating lyrics",
+                    settings.hideDuplicateSongInfo
+                ) {
+                    scope.launch { preferences.updateMediaDisplayOptions(it, settings.showLyricAlbumArt, settings.showLyricSoundwave) }
+                }
                 if (!settings.companionCenteredOverCamera) {
                     SlimGlassSlider("Horizontal Offset X", cfg.companionXDp, -150f..150f, "${cfg.companionXDp.toInt()} dp") {
                         scope.launch { preferences.updateCutoutConfig(cfg.copy(companionXDp = it)) }
@@ -753,7 +760,11 @@ private fun LyricsTab(
                     )
                 }
             }
-            Text(settings.lyricPlacement.subtitle, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                "${settings.lyricPlacement.subtitle}\nTip: On OriginOS or other expanding native islands, swipe the floating lyrics pill up/sideways to hide it temporarily, or choose Bottom Pill / Custom Y ≈ 212 dp to stay clear below the expanded card.",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             if (settings.lyricPlacement == LyricPlacement.CUSTOM_XY) {
                 SlimGlassSlider(
                     label = "Lyrics X Offset",

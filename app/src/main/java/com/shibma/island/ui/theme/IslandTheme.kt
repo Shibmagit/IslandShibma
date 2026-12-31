@@ -122,14 +122,14 @@ fun glassPaletteFor(
     themeStyle: ThemeStyle,
     systemDark: Boolean,
     customAccentArgb: Int = 0xFF5EEAD4.toInt(),
-    opacityOverride: Float = 0.90f,
+    opacityOverride: Float = 0.72f,
     refractionOverride: Float = 0.9f,
     blurOverride: Int = 34
 ): IslandGlassPalette {
     val customAccent = Color(customAccentArgb)
     return when (themeStyle) {
         ThemeStyle.LIQUID_GLASS_DARK -> IslandGlassPalette(
-            pillBackground = Color(0xFF08121B),
+            pillBackground = Color(0xFF060A10),
             pillBorder = Color(0x669CECFB),
             pillText = Color(0xFFF5FEFF),
             pillSubtext = Color(0xFFB3CFD9),
@@ -153,7 +153,7 @@ fun glassPaletteFor(
             blurRadiusPx = blurOverride,
             refractionStrength = refractionOverride,
             chromaStrength = 1.05f,
-            baseOpacity = (opacityOverride * 0.88f).coerceIn(0.72f, 0.94f),
+            baseOpacity = (opacityOverride * 0.92f).coerceIn(0.76f, 0.95f),
             borderWidthDp = 0.9f
         )
         ThemeStyle.IOS_CLEAR_GLASS -> IslandGlassPalette(
@@ -167,7 +167,7 @@ fun glassPaletteFor(
             blurRadiusPx = (blurOverride * 1.15f).toInt().coerceAtMost(80),
             refractionStrength = (refractionOverride * 1.25f).coerceAtMost(1.8f),
             chromaStrength = 1.25f,
-            baseOpacity = 0.72f,
+            baseOpacity = 0.78f,
             borderWidthDp = 1.0f
         )
         ThemeStyle.IOS_DYNAMIC_BLACK -> IslandGlassPalette(
@@ -232,7 +232,7 @@ fun glassPaletteFor(
             blurRadiusPx = (blurOverride * 0.8f).toInt().coerceAtLeast(14),
             refractionStrength = 0.45f,
             chromaStrength = 0.35f,
-            baseOpacity = 0.92f,
+            baseOpacity = 0.82f,
             borderWidthDp = 0.7f,
             bottomGlowAccent = true
         )

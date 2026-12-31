@@ -143,6 +143,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
     private var pausedHidden = false
     private var lastTrackKeyForPause: String? = null
     private var lastPlayingForPause: Boolean? = null
+    private var lyricsDismissedForTrackKey: String? = null
 
     private var lyricsFetchJob: Job? = null
     private var lyricsTickJob: Job? = null
@@ -346,6 +347,9 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
                 lastPlayingForPause = track.isPlaying
 
                 // Islandify smart pause auto-hide: keep pill briefly when paused, then smoothly exit!
+                if (trackChanged) {
+                    lyricsDismissedForTrackKey = null
+                }
                 if (track.isPlaying || trackChanged) {
                     pauseAutoHideJob?.cancel()
                     pausedHidden = false
@@ -583,7 +587,9 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
 
         val activeMedia = finalState.active as? IslandActivity.MediaAndLyrics
         val lyricsOn = currentSettings.lyricsEnabledForCurrentMode
+        val dismissedBySwipe = activeMedia != null && lyricsDismissedForTrackKey == activeMedia.track.trackKey
         val useDetachedLyrics = !finalState.isExpanded &&
+            !dismissedBySwipe &&
             activeMedia != null &&
             lyricsOn &&
             activeMedia.lyrics != null &&
@@ -592,14 +598,11 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
                 currentSettings.companionCenteredOverCamera ||
                 currentSettings.hideDuplicateSongInfo ||
                 (currentSettings.islandMode == IslandMode.FULL_ISLAND && currentSettings.showLyricsUnderCamera))
-        val hideMainForLyricsOnly = !finalState.isExpanded &&
-            activeMedia != null &&
-            currentSettings.hideDuplicateSongInfo &&
-            currentSettings.islandMode == IslandMode.COMPANION
+        val hideMainForLyricsOnly = currentSettings.shouldHideMainCompanionPill(finalState.active, finalState.isExpanded)
         _detachedLyricsActive.value = useDetachedLyrics
 
         if (hideMainForLyricsOnly) {
-            // Keep redundant Companion song pill hidden throughout playback (even while lyrics load/miss!)
+            // ALWAYS skip duplicate Companion song pill — even while lyrics are loading or unavailable!
             detachOverlay()
             if (useDetachedLyrics) ensureLyricsOverlayAttached(mainPillVisible = false) else detachLyricsOverlay()
             return
@@ -1047,6 +1050,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
                 lyricsFetchJob?.cancel()
                 lyricsTickJob?.cancel()
             } else {
+                lyricsDismissedForTrackKey = null
                 mediaTracker.currentTrack.value?.let { track ->
                     if (activeLyricsTrackKey != track.trackKey || activeLyrics == null) {
                         triggerLyricsFetch(track)
@@ -1116,6 +1120,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
             "bluetooth" -> pushActivity(IslandActivity.BluetoothBanner("preview_bt", "Buds Pro", 85, expiresAtMs = System.currentTimeMillis() + 6_500L))
             "timer" -> pushActivity(IslandActivity.TimerProgress("preview_timer", "Focus Timer", "Clock", 0.62f, "04:18", expiresAtMs = System.currentTimeMillis() + 8_000L))
             else -> {
+                lyricsDismissedForTrackKey = null
                 val sampleLrc = LrcParser.parse(
                     "[00:00.00]Split cleanly around the camera lens\n[00:03.50]Lyrics match your selected theme\n[00:07.00]Swipe left, right, or up to hide\n[00:11.00]Zero jank spring morphing ✨",
                     "preview|demo", "Aurora Glass Demo", "Shibma Island", "Preview"
@@ -1299,6 +1304,12 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
                                 scheduleAutoCollapse()
                                 restartLyricsTicker()
                             }
+                        },
+                        onSwipeHide = {
+                            performHaptic()
+                            lyricsDismissedForTrackKey = media.track.trackKey
+                            detachLyricsOverlay()
+                            Toast.makeText(this@IslandOverlayService, "Lyrics hidden until next track", Toast.LENGTH_SHORT).show()
                         }
                     )
                 }
