@@ -590,16 +590,18 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
             activeMedia.activeLineIndex >= 0 &&
             (currentSettings.lyricPlacement != LyricPlacement.INSIDE_PILL ||
                 currentSettings.companionCenteredOverCamera ||
+                currentSettings.hideDuplicateSongInfo ||
                 (currentSettings.islandMode == IslandMode.FULL_ISLAND && currentSettings.showLyricsUnderCamera))
-        val hideMainForLyricsOnly = useDetachedLyrics &&
+        val hideMainForLyricsOnly = !finalState.isExpanded &&
+            activeMedia != null &&
             currentSettings.hideDuplicateSongInfo &&
             currentSettings.islandMode == IslandMode.COMPANION
         _detachedLyricsActive.value = useDetachedLyrics
 
         if (hideMainForLyricsOnly) {
-            // Skip main pill entirely when user only wants floating synced lyrics (zero attach/detach churn!)
+            // Keep redundant Companion song pill hidden throughout playback (even while lyrics load/miss!)
             detachOverlay()
-            ensureLyricsOverlayAttached(mainPillVisible = false)
+            if (useDetachedLyrics) ensureLyricsOverlayAttached(mainPillVisible = false) else detachLyricsOverlay()
             return
         }
 

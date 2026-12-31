@@ -93,11 +93,12 @@ object LiquidGlassEngine {
             float gradR = min(r * 1.45, min(halfSize.x, halfSize.y));
             float2 grad = gradSdRoundedRect(p, halfSize, gradR);
 
-            // High-legibility Apple smoked/frosted glass core
+            // High-legibility Apple smoked/frosted glass core (prevents background text/icon bleed-through)
+            float t = clamp(uGlassOpacity, 0.0, 1.0);
             float coreAlpha = clamp(
-                uGlassOpacity * (uIsDark > 0.5 ? (0.86 + 0.12 * lensCurve) : (0.80 + 0.16 * lensCurve)),
-                0.62,
-                0.98
+                (uIsDark > 0.5 ? mix(0.78, 0.98, t) : mix(0.82, 0.98, t)) + 0.015 * lensCurve,
+                0.78,
+                0.99
             );
             float2 uv = fragCoord / max(uSize, float2(1.0));
             half3 lit = uTintColor.rgb;
@@ -264,7 +265,7 @@ fun LiquidGlassSurfaceLayer(
         Canvas(modifier = modifier.fillMaxSize()) {
             val r = cornerRadiusDp.toPx().coerceAtMost(minOf(size.width, size.height) / 2f)
             val cr = CornerRadius(r, r)
-            drawRoundRect(color = tintColor.copy(alpha = glassOpacity.coerceIn(0.65f, 0.98f)), cornerRadius = cr)
+            drawRoundRect(color = tintColor.copy(alpha = glassOpacity.coerceIn(0.82f, 0.98f)), cornerRadius = cr)
             drawRoundRect(
                 brush = Brush.verticalGradient(0f to Color.White.copy(alpha = if (isDark) 0.16f else 0.45f), 0.35f to Color.Transparent),
                 cornerRadius = cr

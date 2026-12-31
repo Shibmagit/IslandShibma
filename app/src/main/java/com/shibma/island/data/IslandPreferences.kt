@@ -183,7 +183,7 @@ class IslandPreferences(private val context: Context) {
                 companionYDp = prefs[Keys.COMPANION_Y] ?: 52f,
                 rotationDockMode = rotationDock
             ),
-            glassOpacity = prefs[Keys.GLASS_OPACITY] ?: 0.72f,
+            glassOpacity = prefs[Keys.GLASS_OPACITY] ?: 0.90f,
             glassRefraction = prefs[Keys.GLASS_REFRACTION] ?: 0.95f,
             glassBlurRadius = prefs[Keys.GLASS_BLUR] ?: 34,
             customAccentArgb = prefs[Keys.CUSTOM_ACCENT] ?: 0xFF5EEAD4.toInt(),

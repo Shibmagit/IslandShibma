@@ -122,7 +122,7 @@ fun glassPaletteFor(
     themeStyle: ThemeStyle,
     systemDark: Boolean,
     customAccentArgb: Int = 0xFF5EEAD4.toInt(),
-    opacityOverride: Float = 0.72f,
+    opacityOverride: Float = 0.90f,
     refractionOverride: Float = 0.9f,
     blurOverride: Int = 34
 ): IslandGlassPalette {
@@ -153,7 +153,7 @@ fun glassPaletteFor(
             blurRadiusPx = blurOverride,
             refractionStrength = refractionOverride,
             chromaStrength = 1.05f,
-            baseOpacity = (opacityOverride * 0.65f).coerceIn(0.24f, 0.78f),
+            baseOpacity = (opacityOverride * 0.88f).coerceIn(0.72f, 0.94f),
             borderWidthDp = 0.9f
         )
         ThemeStyle.IOS_CLEAR_GLASS -> IslandGlassPalette(
@@ -167,7 +167,7 @@ fun glassPaletteFor(
             blurRadiusPx = (blurOverride * 1.15f).toInt().coerceAtMost(80),
             refractionStrength = (refractionOverride * 1.25f).coerceAtMost(1.8f),
             chromaStrength = 1.25f,
-            baseOpacity = 0.28f,
+            baseOpacity = 0.72f,
             borderWidthDp = 1.0f
         )
         ThemeStyle.IOS_DYNAMIC_BLACK -> IslandGlassPalette(
@@ -232,7 +232,7 @@ fun glassPaletteFor(
             blurRadiusPx = (blurOverride * 0.8f).toInt().coerceAtLeast(14),
             refractionStrength = 0.45f,
             chromaStrength = 0.35f,
-            baseOpacity = 0.82f,
+            baseOpacity = 0.92f,
             borderWidthDp = 0.7f,
             bottomGlowAccent = true
         )

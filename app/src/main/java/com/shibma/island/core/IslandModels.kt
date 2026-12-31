@@ -387,7 +387,7 @@ data class IslandSettings(
     val otpAutoClearSeconds: Int = 45,
     val standbyModeEnabled: Boolean = true,
     val cutoutConfig: CutoutConfig = CutoutConfig(),
-    val glassOpacity: Float = 0.72f,
+    val glassOpacity: Float = 0.90f,
     val glassRefraction: Float = 0.95f,
     val glassBlurRadius: Int = 34,
     val customAccentArgb: Int = 0xFF5EEAD4.toInt(),

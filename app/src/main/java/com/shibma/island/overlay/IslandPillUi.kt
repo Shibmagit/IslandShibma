@@ -539,25 +539,25 @@ fun FloatingLyricsOverlayPill(
     val systemDark = isSystemInDarkTheme()
     val palette = glassPaletteFor(settings.themeStyle, systemDark, settings.customAccentArgb, settings.glassOpacity, settings.glassRefraction, settings.glassBlurRadius)
     val accent = if (settings.showExpandedAlbumTint && !palette.isGlyphDotted) Color(media.track.dominantColorArgb) else palette.accent
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(50)
     val fontFamily = if (palette.isGlyphDotted) FontFamily.Monospace else FontFamily.SansSerif
     val showArt = settings.showLyricAlbumArt
     val showWave = settings.showLyricSoundwave
 
     Box(
         modifier = Modifier
-            .widthIn(max = maxWidthDp)
+            .widthIn(min = 84.dp, max = maxWidthDp)
             .clip(shape)
             .clickable { onTapExpand() }
     ) {
         if (palette.useOpticalLiquidGlass && settings.glassOptions.enabled) {
             LiquidGlassSurfaceLayer(
                 modifier = Modifier.matchParentSize(),
-                cornerRadiusDp = 18.dp,
+                cornerRadiusDp = 24.dp,
                 tintColor = palette.pillBackground,
                 accentColor = accent,
                 isDark = palette.isDark,
-                glassOpacity = palette.baseOpacity.coerceAtLeast(0.84f),
+                glassOpacity = palette.baseOpacity.coerceAtLeast(0.88f),
                 refractionStrength = palette.refractionStrength,
                 options = settings.glassOptions,
                 timeSeconds = 0f,
@@ -567,13 +567,13 @@ fun FloatingLyricsOverlayPill(
             Box(
                 Modifier
                     .matchParentSize()
-                    .background(palette.pillBackground.copy(alpha = palette.baseOpacity.coerceAtLeast(0.90f)))
+                    .background(palette.pillBackground.copy(alpha = palette.baseOpacity.coerceAtLeast(0.94f)))
                     .border(palette.borderWidthDp.dp, palette.pillBorder, shape)
             )
         }
 
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -585,10 +585,10 @@ fun FloatingLyricsOverlayPill(
                 combinedOffsetMs = lyrics.offsetMs + media.lyricOffsetMs + settings.lyricLeadOffsetMs,
                 displayMode = settings.lyricDisplayMode,
                 activeColor = palette.pillText,
-                dimColor = palette.pillSubtext.copy(alpha = 0.50f),
+                dimColor = palette.pillSubtext.copy(alpha = 0.72f),
                 accentColor = accent,
                 fontFamily = fontFamily,
-                fontSizeSp = 12f,
+                fontSizeSp = 12.2f,
                 modifier = Modifier.weight(1f, fill = false)
             )
             if (showWave) SoundWaveIndicator(isPlaying = media.track.isPlaying, color = accent)
@@ -612,11 +612,11 @@ private fun WordSyncedText(
 ) {
     when (displayMode) {
         LyricDisplayMode.LINE_BY_LINE -> {
-            Text(line.text, color = activeColor, fontSize = fontSizeSp.sp, fontWeight = FontWeight.Medium, fontFamily = fontFamily, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
+            Text(line.text, color = activeColor, fontSize = fontSizeSp.sp, fontWeight = FontWeight.Medium, fontFamily = fontFamily, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, modifier = modifier)
         }
         LyricDisplayMode.SINGLE_WORD_PULSE -> {
             val slice = WordSyncHelper.resolveActiveWord(line, nextLineTs, posMs, combinedOffsetMs)
-            Text(WordSyncHelper.shortWindow(slice, 3).ifBlank { line.text }, color = accentColor, fontSize = fontSizeSp.sp, fontWeight = FontWeight.SemiBold, fontFamily = fontFamily, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
+            Text(WordSyncHelper.shortWindow(slice, 3).ifBlank { line.text }, color = accentColor, fontSize = fontSizeSp.sp, fontWeight = FontWeight.SemiBold, fontFamily = fontFamily, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, modifier = modifier)
         }
         LyricDisplayMode.WORD_BY_WORD -> {
             val slice = WordSyncHelper.resolveActiveWord(line, nextLineTs, posMs, combinedOffsetMs)
@@ -624,14 +624,14 @@ private fun WordSyncedText(
                 slice.words.forEachIndexed { idx, word ->
                     val style = when {
                         idx < slice.activeWordIndex -> SpanStyle(color = activeColor, fontWeight = FontWeight.Medium)
-                        idx == slice.activeWordIndex -> SpanStyle(color = accentColor, fontWeight = FontWeight.Bold)
-                        else -> SpanStyle(color = dimColor, fontWeight = FontWeight.Normal)
+                        idx == slice.activeWordIndex -> SpanStyle(color = accentColor, fontWeight = FontWeight.SemiBold)
+                        else -> SpanStyle(color = dimColor, fontWeight = FontWeight.Medium)
                     }
                     withStyle(style) { append(word) }
                     if (idx < slice.words.lastIndex) append(" ")
                 }
             }
-            Text(annotated, fontSize = fontSizeSp.sp, fontFamily = fontFamily, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
+            Text(annotated, fontSize = fontSizeSp.sp, fontFamily = fontFamily, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, modifier = modifier)
         }
     }
 }
@@ -719,7 +719,7 @@ private fun CompanionCompactContent(
                         combinedOffsetMs = activity.lyrics.offsetMs + activity.lyricOffsetMs + settings.lyricLeadOffsetMs,
                         displayMode = settings.lyricDisplayMode,
                         activeColor = palette.pillText,
-                        dimColor = palette.pillSubtext.copy(alpha = 0.52f),
+                        dimColor = palette.pillSubtext.copy(alpha = 0.72f),
                         accentColor = accent,
                         fontFamily = fontFamily,
                         fontSizeSp = 12.2f,
