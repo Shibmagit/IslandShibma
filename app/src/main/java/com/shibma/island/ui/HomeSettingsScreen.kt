@@ -116,7 +116,6 @@ import com.shibma.island.media.ForegroundAppMonitor
 import com.shibma.island.notifications.IslandNotificationListener
 import com.shibma.island.overlay.IslandAccessibilityService
 import com.shibma.island.overlay.IslandOverlayService
-import com.shibma.island.overlay.LiveBackdropEngine
 import com.shibma.island.ui.components.LiquidGlassShowcaseCard
 import com.shibma.island.ui.components.SlimGlassSlider
 import com.shibma.island.ui.components.ThemeSwatchCard
@@ -156,8 +155,7 @@ fun HomeSettingsScreen(
     onRequestBluetooth: () -> Unit,
     onImportLrc: () -> Unit,
     onCheckUpdates: () -> Unit,
-    onSnapBehindCamera: () -> Unit,
-    onRequestLiveBackdrop: () -> Unit = {}
+    onSnapBehindCamera: () -> Unit
 ) {
     var tab by remember { mutableStateOf(DashboardTab.HOME) }
     val isRunning by IslandOverlayService.isRunning.collectAsState()
@@ -210,7 +208,7 @@ fun HomeSettingsScreen(
                     onAppThemeChange = { scope.launch { preferences.updateAppTheme(it) } },
                     onResetOnboarding = { scope.launch { preferences.resetOnboarding() } }
                 )
-                DashboardTab.ISLAND -> IslandConfigTab(settings, preferences, onSnapBehindCamera, onRequestLiveBackdrop)
+                DashboardTab.ISLAND -> IslandConfigTab(settings, preferences, onSnapBehindCamera)
                 DashboardTab.LYRICS -> LyricsTab(settings, preferences, onImportLrc)
                 DashboardTab.ACTIVITIES -> ActivitiesTab(settings, preferences)
                 DashboardTab.PRIVACY -> PrivacyAndDiagnosticsTab(
@@ -403,13 +401,10 @@ private fun HomeTab(
 private fun IslandConfigTab(
     settings: IslandSettings,
     preferences: IslandPreferences,
-    onSnapBehindCamera: () -> Unit,
-    onRequestLiveBackdrop: () -> Unit
+    onSnapBehindCamera: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
     val cfg = settings.cutoutConfig
-    val backdropActive by LiveBackdropEngine.isActive.collectAsState()
 
     Column(
         modifier = Modifier
@@ -447,40 +442,17 @@ private fun IslandConfigTab(
             }
         }
 
-        // Optical Liquid Glass & Color Controls (Apple iOS 26 + BitChord toggles!)
+        // Optical Liquid Glass & Color Controls (Apple iOS 26 aesthetic + BitChord toggles — zero screen recording!)
         GlassCard {
             val gOpts = settings.glassOptions
             Text("Apple Liquid Glass & Reflections", fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp)
             Text(
-                "Opt-in Live Screen Refraction captures a tiny cropped strip in volatile RAM behind the island (zero saving/uploading) so real pixels bend & adapt contrast like iOS 26.",
+                "Zero screen capture, zero whole-screen blur — crisp frosted optical capsule with live tilt-driven specular highlights.",
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = {
-                        if (backdropActive) IslandOverlayService.stopBackdrop(context)
-                        else onRequestLiveBackdrop()
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(if (backdropActive) "Stop Live Refraction" else "Enable Live Refraction", fontSize = 11.5.sp)
-                }
-                if (backdropActive) {
-                    OutlinedButton(
-                        onClick = { IslandOverlayService.refreshBackdrop(context) },
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text("Refresh", fontSize = 11.5.sp)
-                    }
-                }
-            }
             SwitchRow("Gyro / tilt specular reflection", "Highlights glide across curved glass as you tilt your phone", settings.gyroTiltReflection) {
-                scope.launch { preferences.updateAppleOptics(it, settings.adaptiveContrast) }
-            }
-            SwitchRow("Adaptive contrast readability", "Auto-flips ink dark/light from background brightness so content is always clear", settings.adaptiveContrast) {
-                scope.launch { preferences.updateAppleOptics(settings.gyroTiltReflection, it) }
+                scope.launch { preferences.updateGyroTilt(it) }
             }
             SwitchRow("Enable Liquid Glass shader", "Master toggle for optical capsule surface", gOpts.enabled) {
                 scope.launch { preferences.updateGlassOptions(gOpts.copy(enabled = it)) }
@@ -608,8 +580,8 @@ private fun IslandConfigTab(
 
             if (settings.islandMode == IslandMode.COMPANION) {
                 SwitchRow(
-                    "Center Companion over camera",
-                    "Places OTP, quick-reply, lyrics, Bluetooth & charging directly centered like Full Mode",
+                    "Center Companion alerts over camera",
+                    "Centers OTP, Quick-Reply, Calls, Charging, Bluetooth & Timers over the camera while keeping Lyrics clear below the native OS island",
                     settings.companionCenteredOverCamera
                 ) {
                     scope.launch { preferences.updateCompanionCentered(it) }
@@ -782,6 +754,26 @@ private fun LyricsTab(
                 }
             }
             Text(settings.lyricPlacement.subtitle, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (settings.lyricPlacement == LyricPlacement.CUSTOM_XY) {
+                SlimGlassSlider(
+                    label = "Lyrics X Offset",
+                    value = settings.lyricCustomXDp,
+                    range = -160f..160f,
+                    valueText = "${settings.lyricCustomXDp.toInt()} dp",
+                    step = 4f
+                ) {
+                    scope.launch { preferences.updateLyricPositionXY(it, settings.lyricCustomYDp) }
+                }
+                SlimGlassSlider(
+                    label = "Lyrics Y Position",
+                    value = settings.lyricCustomYDp,
+                    range = 0f..720f,
+                    valueText = "${settings.lyricCustomYDp.toInt()} dp",
+                    step = 4f
+                ) {
+                    scope.launch { preferences.updateLyricPositionXY(settings.lyricCustomXDp, it) }
+                }
+            }
             Text("Display Style", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 LyricDisplayMode.entries.forEach { dm ->
@@ -801,6 +793,31 @@ private fun LyricsTab(
                 step = 50f
             ) {
                 scope.launch { preferences.updateLyricPresentation(settings.lyricPlacement, settings.lyricDisplayMode, it.toLong()) }
+            }
+        }
+
+        GlassCard {
+            Text("Companion & Duplicate Info", fontWeight = FontWeight.SemiBold)
+            SwitchRow(
+                "Hide duplicate song info (Lyrics Only)",
+                "Hides the extra Companion music pill when your native OS island already shows the song — keeps only floating synced lyrics",
+                settings.hideDuplicateSongInfo
+            ) {
+                scope.launch { preferences.updateMediaDisplayOptions(it, settings.showLyricAlbumArt, settings.showLyricSoundwave) }
+            }
+            SwitchRow(
+                "Show album art on lyrics pill",
+                "Turn off for minimal text-only floating lyrics",
+                settings.showLyricAlbumArt
+            ) {
+                scope.launch { preferences.updateMediaDisplayOptions(settings.hideDuplicateSongInfo, it, settings.showLyricSoundwave) }
+            }
+            SwitchRow(
+                "Show soundwave on lyrics pill",
+                "Animated equalizer bars next to the synced lyric line",
+                settings.showLyricSoundwave
+            ) {
+                scope.launch { preferences.updateMediaDisplayOptions(settings.hideDuplicateSongInfo, settings.showLyricAlbumArt, it) }
             }
         }
 
@@ -1021,8 +1038,8 @@ private fun PrivacyAndDiagnosticsTab(
             }
             Text(
                 "• INTERNET is used ONLY to fetch synced lyrics from public APIs (LRCLIB, optional NetEase/KuGou).\n" +
-                    "• Optional Live Refraction (MediaProjection) captures only a tiny cropped strip in volatile RAM behind the island for real pixel refraction & contrast — never saved, uploaded, or recorded.\n" +
                     "• Optional AccessibilityService has canRetrieveWindowContent=\"false\" and an empty event handler — strictly places the island above the status bar with zero screen reading.\n" +
+                    "• Zero screen recording or MediaProjection permissions — your screen pixels are never captured.\n" +
                     "• Enable Offline-Only mode in Lyrics to block all network calls completely.\n" +
                     "• Zero accounts, zero analytics, zero ads, zero telemetry, zero cloud sync.\n" +
                     "• OTP codes & notifications are processed strictly on-device in memory.",

@@ -8,7 +8,6 @@
     <!-- Foreground service (Android 9+ and Android 14+ specialUse type) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
 
     <!-- Android 13+ notification posting for foreground service status -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -75,7 +74,7 @@
         <service
             android:name=".overlay.IslandOverlayService"
             android:exported="false"
-            android:foregroundServiceType="specialUse|mediaProjection">
+            android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="User-enabled floating dynamic island and synced lyrics overlay" />

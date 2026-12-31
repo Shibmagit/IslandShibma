@@ -63,6 +63,11 @@ class IslandPreferences(private val context: Context) {
         val LYRIC_PLACEMENT = stringPreferencesKey("lyric_placement")
         val LYRIC_DISPLAY_MODE = stringPreferencesKey("lyric_display_mode")
         val LYRIC_LEAD_MS = intPreferencesKey("lyric_lead_ms")
+        val LYRIC_CUSTOM_X = floatPreferencesKey("lyric_custom_x")
+        val LYRIC_CUSTOM_Y = floatPreferencesKey("lyric_custom_y")
+        val HIDE_DUP_SONG_INFO = booleanPreferencesKey("hide_dup_song_info")
+        val SHOW_LYRIC_ART = booleanPreferencesKey("show_lyric_art")
+        val SHOW_LYRIC_WAVE = booleanPreferencesKey("show_lyric_wave")
         val KEEP_CLEAR_STATUS_BAR = booleanPreferencesKey("keep_clear_status_bar")
         val SWIPE_DISMISS = booleanPreferencesKey("swipe_dismiss")
         val HORIZ_SWIPE = stringPreferencesKey("horiz_swipe")
@@ -70,7 +75,6 @@ class IslandPreferences(private val context: Context) {
         val PAUSE_AUTO_HIDE_SEC = intPreferencesKey("pause_auto_hide_sec")
         val HIGH_REFRESH_120 = booleanPreferencesKey("high_refresh_120")
         val GYRO_TILT = booleanPreferencesKey("gyro_tilt")
-        val ADAPTIVE_CONTRAST = booleanPreferencesKey("adaptive_contrast")
 
         val GLASS_OPT_ENABLED = booleanPreferencesKey("glass_opt_enabled")
         val GLASS_DIR_REFL = booleanPreferencesKey("glass_dir_refl")
@@ -137,6 +141,11 @@ class IslandPreferences(private val context: Context) {
                 ?.let { runCatching { com.shibma.island.core.LyricDisplayMode.valueOf(it) }.getOrNull() }
                 ?: com.shibma.island.core.LyricDisplayMode.WORD_BY_WORD,
             lyricLeadOffsetMs = (prefs[Keys.LYRIC_LEAD_MS] ?: 200).toLong(),
+            lyricCustomXDp = prefs[Keys.LYRIC_CUSTOM_X] ?: 0f,
+            lyricCustomYDp = prefs[Keys.LYRIC_CUSTOM_Y] ?: 104f,
+            hideDuplicateSongInfo = prefs[Keys.HIDE_DUP_SONG_INFO] ?: false,
+            showLyricAlbumArt = prefs[Keys.SHOW_LYRIC_ART] ?: true,
+            showLyricSoundwave = prefs[Keys.SHOW_LYRIC_WAVE] ?: true,
             keepClearOfStatusBar = prefs[Keys.KEEP_CLEAR_STATUS_BAR] ?: true,
             swipeToDismissEnabled = prefs[Keys.SWIPE_DISMISS] ?: true,
             horizontalSwipeAction = prefs[Keys.HORIZ_SWIPE]
@@ -146,7 +155,6 @@ class IslandPreferences(private val context: Context) {
             pauseAutoHideSeconds = prefs[Keys.PAUSE_AUTO_HIDE_SEC] ?: 10,
             highRefresh120Hz = prefs[Keys.HIGH_REFRESH_120] ?: true,
             gyroTiltReflection = prefs[Keys.GYRO_TILT] ?: true,
-            adaptiveContrast = prefs[Keys.ADAPTIVE_CONTRAST] ?: true,
             glassOptions = com.shibma.island.core.LiquidGlassOptions(
                 enabled = prefs[Keys.GLASS_OPT_ENABLED] ?: true,
                 directionalReflection = prefs[Keys.GLASS_DIR_REFL] ?: true,
@@ -316,10 +324,22 @@ class IslandPreferences(private val context: Context) {
         context.islandDataStore.edit { it[Keys.COMPANION_CENTERED_CAM] = enabled }
     }
 
-    suspend fun updateAppleOptics(gyroTilt: Boolean, adaptiveContrast: Boolean) {
+    suspend fun updateGyroTilt(enabled: Boolean) {
+        context.islandDataStore.edit { it[Keys.GYRO_TILT] = enabled }
+    }
+
+    suspend fun updateLyricPositionXY(xDp: Float, yDp: Float) {
         context.islandDataStore.edit { p ->
-            p[Keys.GYRO_TILT] = gyroTilt
-            p[Keys.ADAPTIVE_CONTRAST] = adaptiveContrast
+            p[Keys.LYRIC_CUSTOM_X] = xDp.coerceIn(-180f, 180f)
+            p[Keys.LYRIC_CUSTOM_Y] = yDp.coerceIn(0f, 760f)
+        }
+    }
+
+    suspend fun updateMediaDisplayOptions(hideDuplicate: Boolean, showArt: Boolean, showWave: Boolean) {
+        context.islandDataStore.edit { p ->
+            p[Keys.HIDE_DUP_SONG_INFO] = hideDuplicate
+            p[Keys.SHOW_LYRIC_ART] = showArt
+            p[Keys.SHOW_LYRIC_WAVE] = showWave
         }
     }
 

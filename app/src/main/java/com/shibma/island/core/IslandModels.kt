@@ -29,11 +29,13 @@ enum class AppThemeStyle(val displayName: String) {
 }
 
 enum class LyricPlacement(val displayName: String, val subtitle: String) {
-    INSIDE_PILL("Inside Pill", "Classic lyric line inside the island pill"),
-    BELOW_CAMERA("Below Camera", "Crisp floating lyric bar directly below the punch-hole"),
-    LEFT_SIDE("Left Edge", "Compact unobtrusive lyric badge on upper-left"),
-    RIGHT_SIDE("Right Edge", "Compact unobtrusive lyric badge on upper-right"),
-    CORNER_TICKER("Top Corner", "Minimal non-blocking pill tucked near the corner")
+    INSIDE_PILL("Inside Pill", "Inline inside Companion pill (auto-moves below native island when Companion is centered)"),
+    BELOW_CAMERA("Below Island", "Centered cleanly below native island / status bar"),
+    LEFT_EDGE("Upper Left", "Pinned to upper-left edge below status bar"),
+    RIGHT_EDGE("Upper Right", "Pinned to upper-right edge below status bar"),
+    MID_TOP("Mid-Top Bar", "Subtitle-style floating bar slightly lower from top"),
+    BOTTOM_FLOAT("Bottom Pill", "Floating pill near bottom — easy one-hand reading, never blocks top"),
+    CUSTOM_XY("Custom X / Y", "Move lyrics anywhere on screen using X & Y sliders")
 }
 
 enum class LyricDisplayMode(val displayName: String, val subtitle: String) {
@@ -366,6 +368,11 @@ data class IslandSettings(
     val lyricPlacement: LyricPlacement = LyricPlacement.BELOW_CAMERA,
     val lyricDisplayMode: LyricDisplayMode = LyricDisplayMode.WORD_BY_WORD,
     val lyricLeadOffsetMs: Long = 200L,
+    val lyricCustomXDp: Float = 0f,
+    val lyricCustomYDp: Float = 104f,
+    val hideDuplicateSongInfo: Boolean = false,
+    val showLyricAlbumArt: Boolean = true,
+    val showLyricSoundwave: Boolean = true,
     val keepClearOfStatusBar: Boolean = true,
     val swipeToDismissEnabled: Boolean = true,
     val horizontalSwipeAction: SwipeGestureAction = SwipeGestureAction.HIDE_TO_CAMERA,
@@ -373,7 +380,6 @@ data class IslandSettings(
     val pauseAutoHideSeconds: Int = 10,
     val highRefresh120Hz: Boolean = true,
     val gyroTiltReflection: Boolean = true,
-    val adaptiveContrast: Boolean = true,
     val glassOptions: LiquidGlassOptions = LiquidGlassOptions(),
     val autoHideInPlayer: Boolean = true,
     val autoHideFullscreenLandscape: Boolean = true,

@@ -29,6 +29,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -62,9 +63,13 @@ import com.shibma.island.media.ForegroundAppMonitor
 import com.shibma.island.media.MediaTracker
 import com.shibma.island.notifications.IslandNotificationListener
 import com.shibma.island.notifications.ListenerEvent
+import com.shibma.island.core.LyricPlacement
 import com.shibma.island.system.CutoutMath
 import com.shibma.island.system.CutoutRect
+import com.shibma.island.system.HorizontalAnchor
+import com.shibma.island.system.LyricPlacementMath
 import com.shibma.island.system.SystemEventMonitor
+import com.shibma.island.system.VerticalAnchor
 import com.shibma.island.ui.StandbyLyricsActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -108,7 +113,6 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
     private lateinit var foregroundMonitor: ForegroundAppMonitor
     private lateinit var lyricsFetcher: LyricsFetcher
     private lateinit var tiltTracker: TiltLightTracker
-    private var backdropRefreshJob: Job? = null
 
     private val priorityQueue = IslandPriorityQueue()
     private val _settingsFlow = MutableStateFlow(IslandSettings())
@@ -120,6 +124,11 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
     private var activeWindowType: Int = 0
     private var overlayView: ComposeView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
+    private var lyricOverlayView: ComposeView? = null
+    private var lyricLayoutParams: WindowManager.LayoutParams? = null
+    private var lyricWindowManager: WindowManager? = null
+    private var lyricWindowType: Int = 0
+    private val _detachedLyricsActive = MutableStateFlow(false)
     private var detectedCutout: CutoutRect? = null
     private var statusBarHeightPx: Int = 0
     private var lastInsetSignature: String = ""
@@ -161,7 +170,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
 
         detectedCutout = externalCutoutHint
         createNotificationChannel()
-        startForegroundCompat(includeProjection = false)
+        startForegroundCompat()
 
         _isRunning.value = true
         DiagnosticsLog.log("Service", "IslandOverlayService v0.4.0 started")
@@ -194,23 +203,9 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
             }
             ACTION_WINDOW_HOST_CHANGED -> {
                 detachOverlay()
+                detachLyricsOverlay()
                 applyOverlayState(priorityQueue.snapshot())
             }
-            ACTION_START_BACKDROP -> {
-                startForegroundCompat(includeProjection = true)
-                val (sw, sh) = currentScreenSizePx()
-                val ok = LiveBackdropEngine.startFromConsent(this, sw, sh, resources.displayMetrics.densityDpi)
-                if (ok) {
-                    scheduleBackdropSnapshot(delayMs = 120L)
-                } else {
-                    startForegroundCompat(includeProjection = false)
-                }
-            }
-            ACTION_STOP_BACKDROP -> {
-                LiveBackdropEngine.stop()
-                startForegroundCompat(includeProjection = false)
-            }
-            ACTION_REFRESH_BACKDROP -> scheduleBackdropSnapshot(delayMs = 30L)
             ACTION_REFRESH_MEDIA -> mediaTracker.refreshActiveSessions()
         }
         return START_STICKY
@@ -225,9 +220,8 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
         exitDetachJob?.cancel()
         autoCollapseJob?.cancel()
         pauseAutoHideJob?.cancel()
-        backdropRefreshJob?.cancel()
         tiltTracker.stop()
-        LiveBackdropEngine.stop()
+        detachLyricsOverlay()
         detachOverlay()
         previewTickJob?.cancel()
         lyricsFetchJob?.cancel()
@@ -269,6 +263,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
         serviceScope.launch {
             systemMonitor.isScreenInteractive.collect { interactive ->
                 if (!interactive) {
+                    detachLyricsOverlay()
                     detachOverlay()
                     tiltTracker.stop()
                     lyricsTickJob?.cancel()
@@ -394,10 +389,6 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
         serviceScope.launch {
             foregroundMonitor.foregroundPackage.collect {
                 applyOverlayState(priorityQueue.snapshot())
-                // Capture fresh underlying app pixels whenever user switches apps (zero continuous flicker!)
-                if (LiveBackdropEngine.isActive.value && overlayView != null) {
-                    scheduleBackdropSnapshot(delayMs = 260L)
-                }
             }
         }
     }
@@ -408,26 +399,6 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
             val b = wm.currentWindowMetrics.bounds
             b.width() to b.height()
         } else resources.displayMetrics.widthPixels to resources.displayMetrics.heightPixels
-    }
-
-    private fun scheduleBackdropSnapshot(delayMs: Long = 80L) {
-        if (!LiveBackdropEngine.isActive.value || !systemMonitor.isScreenInteractive.value) return
-        backdropRefreshJob?.cancel()
-        backdropRefreshJob = serviceScope.launch {
-            delay(delayMs)
-            val v = overlayView ?: return@launch
-            val p = layoutParams ?: return@launch
-            if (v.width <= 0 || v.height <= 0) return@launch
-            // Hide overlay for 1 clean frame so VirtualDisplay captures underlying app pixels (NO self-capture!)
-            val wasVisible = v.visibility
-            try {
-                v.visibility = android.view.View.INVISIBLE
-                delay(42L)
-                LiveBackdropEngine.captureCrop(p.x, p.y, v.width, v.height)
-            } finally {
-                v.visibility = wasVisible
-            }
-        }
     }
 
     private fun triggerLyricsFetch(track: TrackInfo) {
@@ -588,7 +559,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
         _islandState.value = finalState
 
         if (suppressed || !canDrawAnyOverlay()) {
-            // Smooth GPU exit animation before detaching WindowManager view (race-safe generation counter!)
+            detachLyricsOverlay()
             if (overlayView != null && _isPillVisible.value) {
                 val exitGen = ++visibilityGeneration
                 _isPillVisible.value = false
@@ -609,6 +580,29 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
         // Cancel any pending exit and smoothly bloom in!
         visibilityGeneration += 1L
         exitDetachJob?.cancel()
+
+        val activeMedia = finalState.active as? IslandActivity.MediaAndLyrics
+        val lyricsOn = currentSettings.lyricsEnabledForCurrentMode
+        val useDetachedLyrics = !finalState.isExpanded &&
+            activeMedia != null &&
+            lyricsOn &&
+            activeMedia.lyrics != null &&
+            activeMedia.activeLineIndex >= 0 &&
+            (currentSettings.lyricPlacement != LyricPlacement.INSIDE_PILL ||
+                currentSettings.companionCenteredOverCamera ||
+                (currentSettings.islandMode == IslandMode.FULL_ISLAND && currentSettings.showLyricsUnderCamera))
+        val hideMainForLyricsOnly = useDetachedLyrics &&
+            currentSettings.hideDuplicateSongInfo &&
+            currentSettings.islandMode == IslandMode.COMPANION
+        _detachedLyricsActive.value = useDetachedLyrics
+
+        if (hideMainForLyricsOnly) {
+            // Skip main pill entirely when user only wants floating synced lyrics (zero attach/detach churn!)
+            detachOverlay()
+            ensureLyricsOverlayAttached(mainPillVisible = false)
+            return
+        }
+
         val wasDetached = overlayView == null
         ensureOverlayAttached()
         if (wasDetached) {
@@ -621,11 +615,13 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
             _isPillVisible.value = true
         }
         if (finalState.isExpanded) {
+            detachLyricsOverlay()
             setWindowExpandedSurface(true, finalState.active)
             scheduleAutoCollapse()
         } else if (!isWindowFixedExpanded) {
             updateWindowFlags(false)
             applyPos()
+            if (useDetachedLyrics) ensureLyricsOverlayAttached(mainPillVisible = true) else detachLyricsOverlay()
         }
     }
 
@@ -796,7 +792,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
                 val uiSettings by _settingsFlow.collectAsState()
                 val fixedSurface by _isWindowFixedExpanded.collectAsState()
                 val pillVisible by _isPillVisible.collectAsState()
-                val backdrop by LiveBackdropEngine.latestSample.collectAsState()
+                val detachedLyrics by _detachedLyricsActive.collectAsState()
                 val tiltAngle by tiltTracker.lightAngleRad.collectAsState()
                 val dens = resources.displayMetrics.density.coerceAtLeast(0.5f)
                 val sw = screenWidthPx()
@@ -815,7 +811,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
                     fixedSurfaceActive = fixedSurface,
                     isAboveStatusBar = activeWindowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                     isVisible = pillVisible,
-                    liveBackdrop = backdrop,
+                    detachedLyricsActive = detachedLyrics,
                     tiltAngleRad = if (uiSettings.gyroTiltReflection) tiltAngle else null,
                     progressMsFlow = playbackProgressMs,
                     callbacks = callbacks
@@ -832,7 +828,6 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
             val modeLabel = if (winType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY) "A11Y (Above Status Bar)" else "OVERLAY (Standard)"
             DiagnosticsLog.log("Overlay", "Attached using $modeLabel")
             if (currentSettings.gyroTiltReflection) tiltTracker.start()
-            if (LiveBackdropEngine.isActive.value) scheduleBackdropSnapshot(delayMs = 120L)
         } else {
             DiagnosticsLog.log("Overlay", "Attach failed: ${added.exceptionOrNull()?.message}")
         }
@@ -852,8 +847,10 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
         val isAboveSb = activeWindowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
 
         return if (currentSettings.islandMode == IslandMode.COMPANION) {
-            if (currentSettings.companionCenteredOverCamera) {
-                // Companion Mode centered directly over the camera (for OTP/Quick-Reply/Lyrics in center!)
+            val isMediaActive = _islandState.value.active is IslandActivity.MediaAndLyrics
+            // CRITICAL: Only center non-media alerts (OTP/Calls/Reply/Charging/Bluetooth/Timers) over camera!
+            // Keep Media/Lyrics cleanly below native OS island so it NEVER overlaps Origin Island!
+            if (currentSettings.companionCenteredOverCamera && !isMediaActive) {
                 val cutout = detectedCutout ?: externalCutoutHint
                 val baseY = if (cutout != null && CutoutMath.isValidTopCutout(cutout, screenWidthPx())) {
                     (cutout.centerY - (cfg.heightDp * density) / 2f).toInt().coerceAtLeast((4f * density).toInt())
@@ -863,9 +860,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
                 } else (baseY + (cfg.offsetYDp * density).toInt()).coerceAtLeast(0)
             } else {
                 val rawY = (cfg.companionYDp * density).toInt().coerceAtLeast(0)
-                if (currentSettings.keepClearOfStatusBar) {
-                    rawY.coerceAtLeast(sbPx + (4f * density).toInt())
-                } else rawY
+                if (currentSettings.keepClearOfStatusBar) rawY.coerceAtLeast(sbPx + (4f * density).toInt()) else rawY
             }
         } else {
             // In Full Island Mode without Accessibility overlay, stay cleanly below the status bar when guard is ON
@@ -1182,14 +1177,156 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
         (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIF_ID, buildNotification())
     }
 
-    private fun startForegroundCompat(includeProjection: Boolean = false) {
+    private fun computeMainPillBottomPx(density: Float, mainPillVisible: Boolean): Int {
+        if (!mainPillVisible) return 0
+        val pillH = (currentSettings.cutoutConfig.heightDp.coerceIn(30f, 52f) * density).toInt()
+        return computeTargetY(density) + pillH
+    }
+
+    private fun ensureLyricsOverlayAttached(mainPillVisible: Boolean) {
+        val (hostCtx, wmPair) = resolveHost()
+        val (wm, winType) = wmPair
+        if (lyricOverlayView != null && lyricWindowType != winType) {
+            detachLyricsOverlay()
+        }
+        val (sw, sh) = currentScreenSizePx()
+        val dens = resources.displayMetrics.density.coerceAtLeast(0.5f)
+        val cutoutBottom = (detectedCutout ?: externalCutoutHint)?.bottom ?: 0
+        val effectivePlace = if (currentSettings.lyricPlacement == LyricPlacement.INSIDE_PILL) {
+            LyricPlacement.BELOW_CAMERA
+        } else currentSettings.lyricPlacement
+
+        val avoidMainBottomPx = if (mainPillVisible && effectivePlace in setOf(LyricPlacement.BELOW_CAMERA, LyricPlacement.MID_TOP)) {
+            computeMainPillBottomPx(dens, mainPillVisible = true)
+        } else 0
+
+        val placement = LyricPlacementMath.compute(
+            placement = effectivePlace,
+            screenWidthPx = sw,
+            screenHeightPx = sh,
+            statusBarHeightPx = effectiveStatusBarPx(dens),
+            cutoutBottomPx = cutoutBottom,
+            density = dens,
+            customXDp = currentSettings.lyricCustomXDp,
+            customYDp = currentSettings.lyricCustomYDp,
+            keepClearOfStatusBar = currentSettings.keepClearOfStatusBar,
+            avoidMainPillBottomPx = avoidMainBottomPx
+        )
+
+        val hGrav = when (placement.horizontalAnchor) {
+            HorizontalAnchor.START -> Gravity.START
+            HorizontalAnchor.END -> Gravity.END
+            HorizontalAnchor.CENTER -> Gravity.CENTER_HORIZONTAL
+        }
+        val vGrav = if (placement.verticalAnchor == VerticalAnchor.BOTTOM) Gravity.BOTTOM else Gravity.TOP
+        val grav = vGrav or hGrav
+
+        if (lyricOverlayView != null) {
+            val lp = lyricLayoutParams ?: return
+            if (lp.gravity != grav || lp.x != placement.xPx || lp.y != placement.yPx) {
+                lp.gravity = grav
+                lp.x = placement.xPx
+                lp.y = placement.yPx
+                runCatching { wm.updateViewLayout(lyricOverlayView, lp) }
+            }
+            return
+        }
+
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            winType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = grav
+            x = placement.xPx
+            y = placement.yPx
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            }
+        }
+
+        val view = ComposeView(hostCtx).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setViewTreeLifecycleOwner(this@IslandOverlayService)
+            setViewTreeSavedStateRegistryOwner(this@IslandOverlayService)
+            setViewTreeViewModelStoreOwner(this@IslandOverlayService)
+            setContent {
+                val uiState by islandState.collectAsState()
+                val uiSettings by _settingsFlow.collectAsState()
+                val tilt by tiltTracker.lightAngleRad.collectAsState()
+                val media = uiState.active as? IslandActivity.MediaAndLyrics
+                if (media != null && !uiState.isExpanded) {
+                    val d = resources.displayMetrics.density.coerceAtLeast(0.5f)
+                    val effPlace = if (uiSettings.lyricPlacement == LyricPlacement.INSIDE_PILL) LyricPlacement.BELOW_CAMERA else uiSettings.lyricPlacement
+                    val avoidBottom = if (
+                        !(uiSettings.hideDuplicateSongInfo && uiSettings.islandMode == IslandMode.COMPANION) &&
+                        effPlace in setOf(LyricPlacement.BELOW_CAMERA, LyricPlacement.MID_TOP)
+                    ) computeMainPillBottomPx(d, mainPillVisible = true) else 0
+                    val curPlace = LyricPlacementMath.compute(
+                        placement = effPlace,
+                        screenWidthPx = screenWidthPx(),
+                        screenHeightPx = currentScreenSizePx().second,
+                        statusBarHeightPx = effectiveStatusBarPx(d),
+                        cutoutBottomPx = (detectedCutout ?: externalCutoutHint)?.bottom ?: 0,
+                        density = d,
+                        customXDp = uiSettings.lyricCustomXDp,
+                        customYDp = uiSettings.lyricCustomYDp,
+                        keepClearOfStatusBar = uiSettings.keepClearOfStatusBar,
+                        avoidMainPillBottomPx = avoidBottom
+                    )
+                    FloatingLyricsOverlayPill(
+                        media = media,
+                        settings = uiSettings,
+                        maxWidthDp = (curPlace.maxWidthPx / d).dp,
+                        tiltAngleRad = if (uiSettings.gyroTiltReflection) tilt else null,
+                        progressMsFlow = playbackProgressMs,
+                        onTapExpand = {
+                            performHaptic()
+                            // Ensure main card attaches before expanding if duplicate pill was hidden!
+                            ensureOverlayAttached()
+                            setWindowExpandedSurface(true, media)
+                            serviceScope.launch {
+                                delay(16L)
+                                _isPillVisible.value = true
+                                _islandState.value = _islandState.value.copy(isExpanded = true)
+                                scheduleAutoCollapse()
+                                restartLyricsTicker()
+                            }
+                        }
+                    )
+                }
+            }
+        }
+
+        val added = runCatching { wm.addView(view, lp) }
+        if (added.isSuccess) {
+            lyricOverlayView = view
+            lyricLayoutParams = lp
+            lyricWindowManager = wm
+            lyricWindowType = winType
+            DiagnosticsLog.log("Lyrics", "Attached independent lyrics window at ${effectivePlace.displayName}")
+        }
+    }
+
+    private fun detachLyricsOverlay() {
+        _detachedLyricsActive.value = false
+        val v = lyricOverlayView ?: return
+        runCatching { lyricWindowManager?.removeViewImmediate(v) }
+        lyricOverlayView = null
+        lyricLayoutParams = null
+        lyricWindowManager = null
+        lyricWindowType = 0
+    }
+
+    private fun startForegroundCompat() {
         val notif = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            val fgsType = if (includeProjection) {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-            } else ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            runCatching { startForeground(NOTIF_ID, notif, fgsType) }
-                .onFailure { startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) }
+            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else startForeground(NOTIF_ID, notif)
     }
 
@@ -1201,9 +1338,6 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
         const val ACTION_CUTOUT_UPDATED = "com.shibma.island.ACTION_CUTOUT_UPDATED"
         const val ACTION_WINDOW_HOST_CHANGED = "com.shibma.island.ACTION_WINDOW_HOST_CHANGED"
         const val ACTION_REFRESH_MEDIA = "com.shibma.island.ACTION_REFRESH_MEDIA"
-        const val ACTION_START_BACKDROP = "com.shibma.island.ACTION_START_BACKDROP"
-        const val ACTION_STOP_BACKDROP = "com.shibma.island.ACTION_STOP_BACKDROP"
-        const val ACTION_REFRESH_BACKDROP = "com.shibma.island.ACTION_REFRESH_BACKDROP"
         const val EXTRA_PREVIEW_TYPE = "preview_type"
 
         @Volatile var externalCutoutHint: CutoutRect? = null
@@ -1235,19 +1369,6 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
             if (_isRunning.value) {
                 context.startService(Intent(context, IslandOverlayService::class.java).setAction(ACTION_CUTOUT_UPDATED))
             }
-        }
-
-        fun startBackdrop(context: Context) {
-            ContextCompat.startForegroundService(context, Intent(context, IslandOverlayService::class.java).setAction(ACTION_START_BACKDROP))
-        }
-
-        fun stopBackdrop(context: Context) {
-            if (_isRunning.value) context.startService(Intent(context, IslandOverlayService::class.java).setAction(ACTION_STOP_BACKDROP))
-            else LiveBackdropEngine.stop()
-        }
-
-        fun refreshBackdrop(context: Context) {
-            if (_isRunning.value) context.startService(Intent(context, IslandOverlayService::class.java).setAction(ACTION_REFRESH_BACKDROP))
         }
     }
 }

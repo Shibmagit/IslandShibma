@@ -5,7 +5,8 @@ A clean, privacy-first, battery-optimized Dynamic Island & synced-lyrics overlay
 ## Key Highlights
 
 - **Dual Mode + Cutout Engine**
-  - **Companion Mode**: Leaves built-in OS islands (Origin Island, Live Alerts, One UI Now Bar, Android 16 Live Updates) completely untouched and docks our sleek synced-lyrics/activity pill cleanly below the cutout or anywhere dragged.
+  - **Companion Mode**: Leaves built-in OS islands (Origin Island, Live Alerts, One UI Now Bar, Android 16 Live Updates) completely untouched. Optional **Center Companion alerts over camera** centers OTP, quick-reply, calls, charging, Bluetooth & timers while keeping lyrics clear below the native OS island.
+  - **Independent Floating Synced Lyrics Overlay**: Detached `WindowManager` lyrics pill with 7 placements (*Inside Pill*, *Below Island*, *Upper Left*, *Upper Right*, *Mid-Top Bar*, *Bottom Pill*, *Custom X / Y*), plus **Hide duplicate song info (Lyrics Only)** and separate album-art / soundwave toggles.
   - **Full Island Mode**: Wraps directly around any camera punch-hole or notch via Android `DisplayCutout` auto-detection + live X/Y/Width/Height/Corner calibration sliders and rotation docking.
   - **Ghost Touch (click-through)** & position lock options.
 - **First-Launch Onboarding**: Choose Mode (*Companion* vs *Full Island*), Starting Preset (*Lyrics Only*, *Media & Calls*, *Full Experience*), and Theme (*Liquid Glass Dark*, *Liquid Glass Light*, *Material You Dynamic*).
@@ -36,7 +37,6 @@ A clean, privacy-first, battery-optimized Dynamic Island & synced-lyrics overlay
 |---|---|---|
 | `SYSTEM_ALERT_WINDOW` | Draw standard Companion / Full Island overlay | Required (unless Accessibility overlay is enabled) |
 | `BIND_ACCESSIBILITY_SERVICE` | Optional `TYPE_ACCESSIBILITY_OVERLAY` host so Full Island sits **above** status bar icons with zero bleed (`canRetrieveWindowContent="false"`, empty `onAccessibilityEvent` — zero screen reading!) | Optional |
-| `FOREGROUND_SERVICE_MEDIA_PROJECTION` | Optional **Live Apple Glass Refraction** — captures only a tiny cropped strip in volatile RAM behind the pill for real pixel lensing & adaptive contrast (zero recording, zero saving, zero uploads; 100% opt-in!) | Optional |
 | `FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_SPECIAL_USE` | Keep overlay ready when enabled | Required |
 | `POST_NOTIFICATIONS` | Low-priority ongoing service status notification | Required (API 33+) |
 | `INTERNET` / `ACCESS_NETWORK_STATE` | Fetch synced lyrics from public APIs (LRCLIB etc.) **only** — completely disabled by the in-app **Offline-Only** toggle | Can disable via Offline-Only |
@@ -62,6 +62,9 @@ Unit tests cover:
 - `OtpDetectorTest`
 - `IslandPriorityQueueTest`
 - `CutoutMathTest`
+- `WordSyncHelperTest`
+- `DeviceCompatibilityTest` (10 Android phone/tablet form-factor profiles across `CutoutMath` & every `LyricPlacement`)
+- `IslandSettingsLogicTest` (mode/theme/duplicate-info invariants)
 
 ## Inspiration & Credits
 
