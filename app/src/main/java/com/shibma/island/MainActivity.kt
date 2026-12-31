@@ -2,6 +2,7 @@ package com.shibma.island
 
 import android.Manifest
 import android.content.Intent
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -50,6 +51,18 @@ class MainActivity : ComponentActivity() {
     ) { uri: Uri? ->
         if (uri != null) {
             importLyricsFromUri(uri)
+        }
+    }
+
+    private val screenCaptureLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        if (res.resultCode == RESULT_OK && res.data != null) {
+            com.shibma.island.overlay.LiveBackdropEngine.storeConsentResult(res.resultCode, res.data)
+            com.shibma.island.overlay.IslandOverlayService.startBackdrop(this)
+            Toast.makeText(this, "Live Apple glass refraction enabled", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(this, "Live screen refraction canceled", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -127,7 +140,15 @@ class MainActivity : ComponentActivity() {
                                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                             }
                         },
-                        onSnapBehindCamera = { syncCutoutFromActivity(forceToast = true) }
+                        onSnapBehindCamera = { syncCutoutFromActivity(forceToast = true) },
+                        onRequestLiveBackdrop = {
+                            if (!com.shibma.island.overlay.LiveBackdropEngine.isSupported()) {
+                                Toast.makeText(this, "Requires Android 13+", Toast.LENGTH_SHORT).show()
+                            } else {
+                                val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                                screenCaptureLauncher.launch(mpm.createScreenCaptureIntent())
+                            }
+                        }
                     )
                 }
             }

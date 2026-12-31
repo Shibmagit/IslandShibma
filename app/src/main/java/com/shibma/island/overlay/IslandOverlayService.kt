@@ -107,6 +107,8 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
     private lateinit var systemMonitor: SystemEventMonitor
     private lateinit var foregroundMonitor: ForegroundAppMonitor
     private lateinit var lyricsFetcher: LyricsFetcher
+    private lateinit var tiltTracker: TiltLightTracker
+    private var backdropRefreshJob: Job? = null
 
     private val priorityQueue = IslandPriorityQueue()
     private val _settingsFlow = MutableStateFlow(IslandSettings())
@@ -155,10 +157,11 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
         systemMonitor = SystemEventMonitor(this)
         foregroundMonitor = ForegroundAppMonitor(this)
         lyricsFetcher = LyricsFetcher(app.lyricsCache)
+        tiltTracker = TiltLightTracker(this)
 
         detectedCutout = externalCutoutHint
         createNotificationChannel()
-        startForegroundCompat()
+        startForegroundCompat(includeProjection = false)
 
         _isRunning.value = true
         DiagnosticsLog.log("Service", "IslandOverlayService v0.4.0 started")
@@ -193,6 +196,21 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
                 detachOverlay()
                 applyOverlayState(priorityQueue.snapshot())
             }
+            ACTION_START_BACKDROP -> {
+                startForegroundCompat(includeProjection = true)
+                val (sw, sh) = currentScreenSizePx()
+                val ok = LiveBackdropEngine.startFromConsent(this, sw, sh, resources.displayMetrics.densityDpi)
+                if (ok) {
+                    scheduleBackdropSnapshot(delayMs = 120L)
+                } else {
+                    startForegroundCompat(includeProjection = false)
+                }
+            }
+            ACTION_STOP_BACKDROP -> {
+                LiveBackdropEngine.stop()
+                startForegroundCompat(includeProjection = false)
+            }
+            ACTION_REFRESH_BACKDROP -> scheduleBackdropSnapshot(delayMs = 30L)
             ACTION_REFRESH_MEDIA -> mediaTracker.refreshActiveSessions()
         }
         return START_STICKY
@@ -207,6 +225,9 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
         exitDetachJob?.cancel()
         autoCollapseJob?.cancel()
         pauseAutoHideJob?.cancel()
+        backdropRefreshJob?.cancel()
+        tiltTracker.stop()
+        LiveBackdropEngine.stop()
         detachOverlay()
         previewTickJob?.cancel()
         lyricsFetchJob?.cancel()
@@ -237,6 +258,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
                         systemMonitor.isScreenInteractive.value
                 )
                 updateNotificationText()
+                if (settings.gyroTiltReflection && overlayView != null) tiltTracker.start() else tiltTracker.stop()
                 applyOverlayState(priorityQueue.snapshot())
                 applyPos()
             }
@@ -248,6 +270,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
             systemMonitor.isScreenInteractive.collect { interactive ->
                 if (!interactive) {
                     detachOverlay()
+                    tiltTracker.stop()
                     lyricsTickJob?.cancel()
                     previewTickJob?.cancel()
                     foregroundMonitor.stop()
@@ -371,6 +394,38 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
         serviceScope.launch {
             foregroundMonitor.foregroundPackage.collect {
                 applyOverlayState(priorityQueue.snapshot())
+                // Capture fresh underlying app pixels whenever user switches apps (zero continuous flicker!)
+                if (LiveBackdropEngine.isActive.value && overlayView != null) {
+                    scheduleBackdropSnapshot(delayMs = 260L)
+                }
+            }
+        }
+    }
+
+    private fun currentScreenSizePx(): Pair<Int, Int> {
+        val wm = activeWindowManager ?: appWindowManager
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val b = wm.currentWindowMetrics.bounds
+            b.width() to b.height()
+        } else resources.displayMetrics.widthPixels to resources.displayMetrics.heightPixels
+    }
+
+    private fun scheduleBackdropSnapshot(delayMs: Long = 80L) {
+        if (!LiveBackdropEngine.isActive.value || !systemMonitor.isScreenInteractive.value) return
+        backdropRefreshJob?.cancel()
+        backdropRefreshJob = serviceScope.launch {
+            delay(delayMs)
+            val v = overlayView ?: return@launch
+            val p = layoutParams ?: return@launch
+            if (v.width <= 0 || v.height <= 0) return@launch
+            // Hide overlay for 1 clean frame so VirtualDisplay captures underlying app pixels (NO self-capture!)
+            val wasVisible = v.visibility
+            try {
+                v.visibility = android.view.View.INVISIBLE
+                delay(42L)
+                LiveBackdropEngine.captureCrop(p.x, p.y, v.width, v.height)
+            } finally {
+                v.visibility = wasVisible
             }
         }
     }
@@ -741,6 +796,8 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
                 val uiSettings by _settingsFlow.collectAsState()
                 val fixedSurface by _isWindowFixedExpanded.collectAsState()
                 val pillVisible by _isPillVisible.collectAsState()
+                val backdrop by LiveBackdropEngine.latestSample.collectAsState()
+                val tiltAngle by tiltTracker.lightAngleRad.collectAsState()
                 val dens = resources.displayMetrics.density.coerceAtLeast(0.5f)
                 val sw = screenWidthPx()
                 val cutout = detectedCutout ?: externalCutoutHint
@@ -758,6 +815,8 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
                     fixedSurfaceActive = fixedSurface,
                     isAboveStatusBar = activeWindowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                     isVisible = pillVisible,
+                    liveBackdrop = backdrop,
+                    tiltAngleRad = if (uiSettings.gyroTiltReflection) tiltAngle else null,
                     progressMsFlow = playbackProgressMs,
                     callbacks = callbacks
                 )
@@ -772,6 +831,8 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
             activeWindowType = winType
             val modeLabel = if (winType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY) "A11Y (Above Status Bar)" else "OVERLAY (Standard)"
             DiagnosticsLog.log("Overlay", "Attached using $modeLabel")
+            if (currentSettings.gyroTiltReflection) tiltTracker.start()
+            if (LiveBackdropEngine.isActive.value) scheduleBackdropSnapshot(delayMs = 120L)
         } else {
             DiagnosticsLog.log("Overlay", "Attach failed: ${added.exceptionOrNull()?.message}")
         }
@@ -791,11 +852,21 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
         val isAboveSb = activeWindowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
 
         return if (currentSettings.islandMode == IslandMode.COMPANION) {
-            val rawY = (cfg.companionYDp * density).toInt().coerceAtLeast(0)
-            // Keep completely clear of status bar icons so they never overlap or bleed onto the pill!
-            if (currentSettings.keepClearOfStatusBar) {
-                rawY.coerceAtLeast(sbPx + (4f * density).toInt())
-            } else rawY
+            if (currentSettings.companionCenteredOverCamera) {
+                // Companion Mode centered directly over the camera (for OTP/Quick-Reply/Lyrics in center!)
+                val cutout = detectedCutout ?: externalCutoutHint
+                val baseY = if (cutout != null && CutoutMath.isValidTopCutout(cutout, screenWidthPx())) {
+                    (cutout.centerY - (cfg.heightDp * density) / 2f).toInt().coerceAtLeast((4f * density).toInt())
+                } else (6f * density).toInt()
+                if (!isAboveSb && currentSettings.keepClearOfStatusBar) {
+                    sbPx + (4f * density).toInt() + (cfg.offsetYDp * density).toInt().coerceAtLeast(0)
+                } else (baseY + (cfg.offsetYDp * density).toInt()).coerceAtLeast(0)
+            } else {
+                val rawY = (cfg.companionYDp * density).toInt().coerceAtLeast(0)
+                if (currentSettings.keepClearOfStatusBar) {
+                    rawY.coerceAtLeast(sbPx + (4f * density).toInt())
+                } else rawY
+            }
         } else {
             // In Full Island Mode without Accessibility overlay, stay cleanly below the status bar when guard is ON
             if (!isAboveSb && currentSettings.keepClearOfStatusBar) {
@@ -847,6 +918,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
 
     private fun detachOverlay() {
         collapseShrinkJob?.cancel()
+        tiltTracker.stop()
         isWindowFixedExpanded = false
         _isWindowFixedExpanded.value = false
         val v = overlayView ?: return
@@ -1110,10 +1182,14 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
         (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIF_ID, buildNotification())
     }
 
-    private fun startForegroundCompat() {
+    private fun startForegroundCompat(includeProjection: Boolean = false) {
         val notif = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            val fgsType = if (includeProjection) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            } else ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            runCatching { startForeground(NOTIF_ID, notif, fgsType) }
+                .onFailure { startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) }
         } else startForeground(NOTIF_ID, notif)
     }
 
@@ -1125,6 +1201,9 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
         const val ACTION_CUTOUT_UPDATED = "com.shibma.island.ACTION_CUTOUT_UPDATED"
         const val ACTION_WINDOW_HOST_CHANGED = "com.shibma.island.ACTION_WINDOW_HOST_CHANGED"
         const val ACTION_REFRESH_MEDIA = "com.shibma.island.ACTION_REFRESH_MEDIA"
+        const val ACTION_START_BACKDROP = "com.shibma.island.ACTION_START_BACKDROP"
+        const val ACTION_STOP_BACKDROP = "com.shibma.island.ACTION_STOP_BACKDROP"
+        const val ACTION_REFRESH_BACKDROP = "com.shibma.island.ACTION_REFRESH_BACKDROP"
         const val EXTRA_PREVIEW_TYPE = "preview_type"
 
         @Volatile var externalCutoutHint: CutoutRect? = null
@@ -1156,6 +1235,19 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
             if (_isRunning.value) {
                 context.startService(Intent(context, IslandOverlayService::class.java).setAction(ACTION_CUTOUT_UPDATED))
             }
+        }
+
+        fun startBackdrop(context: Context) {
+            ContextCompat.startForegroundService(context, Intent(context, IslandOverlayService::class.java).setAction(ACTION_START_BACKDROP))
+        }
+
+        fun stopBackdrop(context: Context) {
+            if (_isRunning.value) context.startService(Intent(context, IslandOverlayService::class.java).setAction(ACTION_STOP_BACKDROP))
+            else LiveBackdropEngine.stop()
+        }
+
+        fun refreshBackdrop(context: Context) {
+            if (_isRunning.value) context.startService(Intent(context, IslandOverlayService::class.java).setAction(ACTION_REFRESH_BACKDROP))
         }
     }
 }

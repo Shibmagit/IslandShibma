@@ -56,6 +56,7 @@ class IslandPreferences(private val context: Context) {
         val ROTATION_DOCK = stringPreferencesKey("rotation_dock")
 
         val SPLIT_CAMERA = booleanPreferencesKey("split_camera")
+        val COMPANION_CENTERED_CAM = booleanPreferencesKey("companion_centered_cam")
         val LYRICS_UNDER_CAMERA = booleanPreferencesKey("lyrics_under_camera")
         val LYRICS_IN_COMPANION = booleanPreferencesKey("lyrics_in_companion")
         val LYRICS_IN_FULL = booleanPreferencesKey("lyrics_in_full")
@@ -68,6 +69,8 @@ class IslandPreferences(private val context: Context) {
         val AUTO_COLLAPSE_SEC = intPreferencesKey("auto_collapse_sec")
         val PAUSE_AUTO_HIDE_SEC = intPreferencesKey("pause_auto_hide_sec")
         val HIGH_REFRESH_120 = booleanPreferencesKey("high_refresh_120")
+        val GYRO_TILT = booleanPreferencesKey("gyro_tilt")
+        val ADAPTIVE_CONTRAST = booleanPreferencesKey("adaptive_contrast")
 
         val GLASS_OPT_ENABLED = booleanPreferencesKey("glass_opt_enabled")
         val GLASS_DIR_REFL = booleanPreferencesKey("glass_dir_refl")
@@ -123,6 +126,7 @@ class IslandPreferences(private val context: Context) {
             ghostTouchClickThrough = prefs[Keys.GHOST_TOUCH] ?: false,
             positionLocked = prefs[Keys.POSITION_LOCKED] ?: false,
             splitAroundCamera = prefs[Keys.SPLIT_CAMERA] ?: true,
+            companionCenteredOverCamera = prefs[Keys.COMPANION_CENTERED_CAM] ?: false,
             showLyricsUnderCamera = prefs[Keys.LYRICS_UNDER_CAMERA] ?: true,
             showLyricsInCompanion = prefs[Keys.LYRICS_IN_COMPANION] ?: true,
             showLyricsInFullMode = prefs[Keys.LYRICS_IN_FULL] ?: true,
@@ -141,6 +145,8 @@ class IslandPreferences(private val context: Context) {
             autoCollapseSeconds = prefs[Keys.AUTO_COLLAPSE_SEC] ?: 8,
             pauseAutoHideSeconds = prefs[Keys.PAUSE_AUTO_HIDE_SEC] ?: 10,
             highRefresh120Hz = prefs[Keys.HIGH_REFRESH_120] ?: true,
+            gyroTiltReflection = prefs[Keys.GYRO_TILT] ?: true,
+            adaptiveContrast = prefs[Keys.ADAPTIVE_CONTRAST] ?: true,
             glassOptions = com.shibma.island.core.LiquidGlassOptions(
                 enabled = prefs[Keys.GLASS_OPT_ENABLED] ?: true,
                 directionalReflection = prefs[Keys.GLASS_DIR_REFL] ?: true,
@@ -304,6 +310,17 @@ class IslandPreferences(private val context: Context) {
 
     suspend fun updateSplitCamera(enabled: Boolean) {
         context.islandDataStore.edit { it[Keys.SPLIT_CAMERA] = enabled }
+    }
+
+    suspend fun updateCompanionCentered(enabled: Boolean) {
+        context.islandDataStore.edit { it[Keys.COMPANION_CENTERED_CAM] = enabled }
+    }
+
+    suspend fun updateAppleOptics(gyroTilt: Boolean, adaptiveContrast: Boolean) {
+        context.islandDataStore.edit { p ->
+            p[Keys.GYRO_TILT] = gyroTilt
+            p[Keys.ADAPTIVE_CONTRAST] = adaptiveContrast
+        }
     }
 
     suspend fun updateLyricsUnderCamera(enabled: Boolean) {

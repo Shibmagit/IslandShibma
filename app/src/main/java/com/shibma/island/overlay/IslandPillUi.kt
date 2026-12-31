@@ -162,6 +162,8 @@ fun IslandPillOverlay(
     fixedSurfaceActive: Boolean = false,
     isAboveStatusBar: Boolean = false,
     isVisible: Boolean = true,
+    liveBackdrop: BackdropSample? = null,
+    tiltAngleRad: Float? = null,
     progressMsFlow: StateFlow<Long> = FallbackProgressFlow,
     callbacks: IslandCallbacks
 ) {
@@ -197,7 +199,7 @@ fun IslandPillOverlay(
         label = "vis_ty"
     )
 
-    val palette = remember(
+    val basePalette = remember(
         settings.themeStyle,
         systemDark,
         settings.customAccentArgb,
@@ -213,6 +215,30 @@ fun IslandPillOverlay(
             refractionOverride = settings.glassRefraction,
             blurOverride = settings.glassBlurRadius
         )
+    }
+
+    // Adaptive Apple contrast: flips ink dark/light from REAL live captured background luminance!
+    val palette = remember(basePalette, liveBackdrop?.luminance, settings.adaptiveContrast) {
+        if (basePalette.useOpticalLiquidGlass && liveBackdrop != null && settings.adaptiveContrast) {
+            val isBgBright = liveBackdrop.luminance > 0.58f
+            if (isBgBright) {
+                basePalette.copy(
+                    pillBackground = Color(0xFFF3F6FA),
+                    pillBorder = Color(0xB8FFFFFF),
+                    pillText = Color(0xFF0E1116),
+                    pillSubtext = Color(0xFF3A4454),
+                    isDark = false
+                )
+            } else {
+                basePalette.copy(
+                    pillBackground = Color(0xFF0E1118),
+                    pillBorder = Color(0x52FFFFFF),
+                    pillText = Color(0xFFF8FAFC),
+                    pillSubtext = Color(0xFFC2CBD6),
+                    isDark = true
+                )
+            }
+        } else basePalette
     }
 
     val accentColor = remember(
@@ -490,6 +516,8 @@ fun IslandPillOverlay(
                         refractionStrength = palette.refractionStrength,
                         options = settings.glassOptions,
                         timeSeconds = shaderTime,
+                        liveBackdrop = liveBackdrop?.bitmap,
+                        tiltAngleRad = tiltAngleRad,
                         touchPos = touchPos,
                         touchStrength = rippleStrength.value
                     )
