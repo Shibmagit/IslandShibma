@@ -114,13 +114,16 @@ class DeviceCompatibilityTest {
                         layout.yPx >= expectedSafeTop
                     )
                 } else {
-                    assertEquals("${d.name} / $place bottom anchor expected", LyricPlacement.BOTTOM_FLOAT, place)
+                    assertTrue(
+                        "${d.name} / $place bottom anchor unexpected",
+                        place == LyricPlacement.BOTTOM_FLOAT || place == LyricPlacement.BOTTOM_EDGE_LOW
+                    )
                 }
 
                 when (place) {
                     LyricPlacement.LEFT_EDGE -> assertEquals("${d.name} LEFT_EDGE anchor", HorizontalAnchor.START, layout.horizontalAnchor)
                     LyricPlacement.RIGHT_EDGE -> assertEquals("${d.name} RIGHT_EDGE anchor", HorizontalAnchor.END, layout.horizontalAnchor)
-                    LyricPlacement.BOTTOM_FLOAT -> assertEquals("${d.name} BOTTOM_FLOAT anchor", VerticalAnchor.BOTTOM, layout.verticalAnchor)
+                    LyricPlacement.BOTTOM_FLOAT, LyricPlacement.BOTTOM_EDGE_LOW -> assertEquals("${d.name} bottom anchor", VerticalAnchor.BOTTOM, layout.verticalAnchor)
                     else -> assertEquals("${d.name} centered anchor for $place", HorizontalAnchor.CENTER, layout.horizontalAnchor)
                 }
             }
@@ -217,6 +220,43 @@ class DeviceCompatibilityTest {
             assertTrue("$place xPx out of range on short screen", layout.xPx in -220..220)
             assertTrue("$place yPx out of range on short screen: ${layout.yPx}", layout.yPx in 0..319)
             assertTrue("$place maxWidthPx invalid on short screen", layout.maxWidthPx in 100..640)
+        }
+    }
+
+    @Test
+    fun companionCameraOverlapDetectionProtectsPhysicalCameraAcrossDevices() {
+        val iqoo = CutoutRect(504, 18, 576, 90)
+        // Centered pill overlapping iQOO punch-hole vertically & horizontally -> MUST split!
+        assertTrue(CutoutMath.pillOverlapsCutout(pillLeftXPx = 300, pillWidthPx = 480, pillTopYPx = 12, pillHeightPx = 98, detectedCutout = iqoo, screenWidthPx = 1080))
+        // Docked cleanly below status bar -> no split needed!
+        assertFalse(CutoutMath.pillOverlapsCutout(pillLeftXPx = 300, pillWidthPx = 480, pillTopYPx = 132, pillHeightPx = 98, detectedCutout = iqoo, screenWidthPx = 1080))
+        // Left punch-hole phone with centered pill -> no X overlap, no split needed!
+        val leftHole = CutoutRect(48, 22, 120, 94)
+        assertFalse(CutoutMath.pillOverlapsCutout(pillLeftXPx = 300, pillWidthPx = 480, pillTopYPx = 12, pillHeightPx = 98, detectedCutout = leftHole, screenWidthPx = 1080))
+        // Dual pill centered -> MUST split!
+        val dualPill = CutoutRect(460, 20, 620, 96)
+        assertTrue(CutoutMath.pillOverlapsCutout(pillLeftXPx = 280, pillWidthPx = 520, pillTopYPx = 14, pillHeightPx = 98, detectedCutout = dualPill, screenWidthPx = 1080))
+        // No cutout & broken OEM waterfall rect -> never split!
+        assertFalse(CutoutMath.pillOverlapsCutout(300, 480, 12, 98, null, 1080))
+        assertFalse(CutoutMath.pillOverlapsCutout(300, 480, 12, 98, CutoutRect(0, 0, 1080, 640), 1080))
+    }
+
+    @Test
+    fun belowExpandedCardPresetClearsOriginIslandExpandedHeight() {
+        profiles.forEach { d ->
+            val layout = LyricPlacementMath.compute(
+                placement = LyricPlacement.BELOW_EXPANDED_CARD,
+                screenWidthPx = d.widthPx,
+                screenHeightPx = d.heightPx,
+                statusBarHeightPx = d.statusBarPx,
+                cutoutBottomPx = if (d.expectValidCutout) (d.cutout?.bottom ?: 0) else 0,
+                density = d.density,
+                customXDp = 0f,
+                customYDp = 212f,
+                keepClearOfStatusBar = true
+            )
+            val minExpected = (212f * d.density).toInt()
+            assertTrue("${d.name}: BELOW_EXPANDED_CARD (${layout.yPx}) should clear 212dp ($minExpected)", layout.yPx >= minExpected)
         }
     }
 }

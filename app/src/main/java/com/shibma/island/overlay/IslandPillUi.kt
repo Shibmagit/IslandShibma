@@ -173,6 +173,7 @@ fun IslandPillOverlay(
     cameraSafeTopDp: Float,
     fixedSurfaceActive: Boolean = false,
     isAboveStatusBar: Boolean = false,
+    pillOverlapsCamera: Boolean = false,
     isVisible: Boolean = true,
     detachedLyricsActive: Boolean = false,
     tiltAngleRad: Float? = null,
@@ -229,19 +230,21 @@ fun IslandPillOverlay(
         } else palette.accent
     }
 
-    val isFullSplit = settings.islandMode == IslandMode.FULL_ISLAND && settings.splitAroundCamera
+    val splitForCamera = settings.splitAroundCamera &&
+        (settings.islandMode == IslandMode.FULL_ISLAND || pillOverlapsCamera)
     val showLyrics = settings.lyricsEnabledForCurrentMode
     val expanded = state.isExpanded
 
     val maxExpandedW = (screenWidthDp - 16.dp).coerceIn(288.dp, 400.dp)
-    val topPaddingForCamera = if (settings.islandMode == IslandMode.FULL_ISLAND) cameraSafeTopDp.coerceIn(28f, 52f).dp else 12.dp
+    val padBelowCamera = settings.islandMode == IslandMode.FULL_ISLAND || pillOverlapsCamera
+    val topPaddingForCamera = if (padBelowCamera) cameraSafeTopDp.coerceIn(28f, 52f).dp else 12.dp
 
     val targetW: Dp = if (expanded) {
         maxExpandedW
-    } else if (isFullSplit) {
+    } else if (splitForCamera) {
         val wings = when (active) {
-            is IslandActivity.OtpAlert -> 124.dp
-            is IslandActivity.TimerProgress -> 108.dp
+            is IslandActivity.OtpAlert -> 136.dp
+            is IslandActivity.TimerProgress -> 112.dp
             is IslandActivity.ChargingBanner -> 108.dp
             is IslandActivity.IncomingCall -> 106.dp
             is IslandActivity.OngoingCall -> 100.dp
@@ -273,7 +276,7 @@ fun IslandPillOverlay(
             is IslandActivity.TimerProgress -> 138.dp
             else -> 116.dp
         }
-        baseCard + if (settings.islandMode == IslandMode.FULL_ISLAND) (topPaddingForCamera - 10.dp).coerceAtLeast(0.dp) else 0.dp
+        baseCard + if (padBelowCamera) (topPaddingForCamera - 10.dp).coerceAtLeast(0.dp) else 0.dp
     } else {
         settings.cutoutConfig.heightDp.coerceIn(30f, 52f).dp
     }
@@ -500,7 +503,7 @@ fun IslandPillOverlay(
                 label = "island_body"
             ) { (isExp, _) ->
                 if (!isExp) {
-                    if (isFullSplit) {
+                    if (splitForCamera) {
                         SplitCompactContent(active, palette, accentColor, cameraGapDp, settings, powerSaveMode)
                     } else {
                         CompanionCompactContent(active, palette, accentColor, settings, detachedLyricsActive, progressMsFlow, powerSaveMode)
@@ -511,7 +514,7 @@ fun IslandPillOverlay(
                             .fillMaxSize()
                             .padding(
                                 start = 16.dp, end = 16.dp,
-                                top = if (settings.islandMode == IslandMode.FULL_ISLAND) topPaddingForCamera else 14.dp,
+                                top = if (padBelowCamera) topPaddingForCamera else 14.dp,
                                 bottom = 12.dp
                             ),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -541,7 +544,8 @@ fun FloatingLyricsOverlayPill(
 ) {
     val lyrics = media.lyrics ?: return
     val line = lyrics.lines.getOrNull(media.activeLineIndex) ?: return
-    val nextTs = lyrics.lines.getOrNull(media.activeLineIndex + 1)?.timestampMs
+    val nextLine = lyrics.lines.getOrNull(media.activeLineIndex + 1)
+    val nextTs = nextLine?.timestampMs
     val posMs by progressMsFlow.collectAsState()
     val systemDark = isSystemInDarkTheme()
     val palette = glassPaletteFor(settings.themeStyle, systemDark, settings.customAccentArgb, settings.glassOpacity, settings.glassRefraction, settings.glassBlurRadius)
@@ -654,6 +658,7 @@ fun FloatingLyricsOverlayPill(
             WordSyncedText(
                 line = line,
                 nextLineTs = nextTs,
+                nextLineText = nextLine?.text,
                 posMs = posMs,
                 combinedOffsetMs = lyrics.offsetMs + media.lyricOffsetMs + settings.lyricLeadOffsetMs,
                 displayMode = settings.lyricDisplayMode,
@@ -681,8 +686,16 @@ private fun WordSyncedText(
     accentColor: Color,
     fontFamily: FontFamily,
     fontSizeSp: Float,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    nextLineText: String? = null
 ) {
+    val lineProgress = remember(line.timestampMs, nextLineTs, posMs, combinedOffsetMs) {
+        val adj = posMs + combinedOffsetMs
+        val end = nextLineTs ?: (line.timestampMs + 4_000L)
+        val span = (end - line.timestampMs).coerceAtLeast(300L)
+        ((adj - line.timestampMs).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+    }
+
     when (displayMode) {
         LyricDisplayMode.LINE_BY_LINE -> {
             Text(line.text, color = activeColor, fontSize = fontSizeSp.sp, fontWeight = FontWeight.Medium, fontFamily = fontFamily, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
@@ -705,6 +718,70 @@ private fun WordSyncedText(
                 }
             }
             Text(annotated, fontSize = fontSizeSp.sp, fontFamily = fontFamily, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
+        }
+        LyricDisplayMode.KARAOKE_FILL -> {
+            val sweepStop = lineProgress.coerceIn(0.02f, 0.99f)
+            val brush = Brush.horizontalGradient(
+                0f to accentColor,
+                sweepStop to accentColor,
+                (sweepStop + 0.08f).coerceAtMost(1f) to dimColor
+            )
+            Text(
+                text = line.text,
+                style = androidx.compose.ui.text.TextStyle(
+                    brush = brush,
+                    fontSize = fontSizeSp.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = fontFamily
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = modifier
+            )
+        }
+        LyricDisplayMode.DUAL_LINE_TELEPROMPTER -> {
+            val secondLine = line.translation?.takeIf { it.isNotBlank() } ?: nextLineText.orEmpty()
+            Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    line.text,
+                    color = activeColor,
+                    fontSize = (fontSizeSp - 0.5f).sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = fontFamily,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (secondLine.isNotBlank()) {
+                    Text(
+                        secondLine,
+                        color = dimColor,
+                        fontSize = (fontSizeSp - 2.2f).coerceAtLeast(9f).sp,
+                        fontWeight = FontWeight.Normal,
+                        fontFamily = fontFamily,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+        LyricDisplayMode.PROGRESS_BAR_LINE -> {
+            Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    line.text,
+                    color = activeColor,
+                    fontSize = fontSizeSp.sp,
+                    fontWeight = FontWeight.Medium,
+                    fontFamily = fontFamily,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                LinearProgressIndicator(
+                    progress = { lineProgress },
+                    modifier = Modifier.fillMaxWidth().height(2.dp).clip(RoundedCornerShape(1.dp)),
+                    color = accentColor,
+                    trackColor = dimColor.copy(alpha = 0.28f)
+                )
+            }
         }
     }
 }
@@ -795,8 +872,9 @@ private fun CompanionCompactContent(
                         dimColor = palette.pillSubtext.copy(alpha = 0.72f),
                         accentColor = accent,
                         fontFamily = fontFamily,
-                        fontSizeSp = 12.2f,
-                        modifier = Modifier.weight(1f)
+                        fontSizeSp = if (settings.lyricDisplayMode == LyricDisplayMode.DUAL_LINE_TELEPROMPTER) 11f else 12.2f,
+                        modifier = Modifier.weight(1f),
+                        nextLineText = activity.lyrics.lines.getOrNull(activity.activeLineIndex + 1)?.text
                     )
                 } else {
                     Text(activity.track.title, color = palette.pillText, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, fontFamily = fontFamily, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))

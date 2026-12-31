@@ -593,6 +593,13 @@ private fun IslandConfigTab(
                 ) {
                     scope.launch { preferences.updateMediaDisplayOptions(it, settings.showLyricAlbumArt, settings.showLyricSoundwave) }
                 }
+                SwitchRow(
+                    "Split content around camera",
+                    "Automatically moves icons & text to left/right of the physical camera whenever centered alerts sit over the punch-hole",
+                    settings.splitAroundCamera
+                ) {
+                    scope.launch { preferences.updateSplitCamera(it) }
+                }
                 if (!settings.companionCenteredOverCamera) {
                     SlimGlassSlider("Horizontal Offset X", cfg.companionXDp, -150f..150f, "${cfg.companionXDp.toInt()} dp") {
                         scope.launch { preferences.updateCutoutConfig(cfg.copy(companionXDp = it)) }
@@ -603,6 +610,9 @@ private fun IslandConfigTab(
                 } else {
                     SlimGlassSlider("Fine Offset Y", cfg.offsetYDp, -20f..100f, "${cfg.offsetYDp.toInt()} dp") {
                         scope.launch { preferences.updateCutoutConfig(cfg.copy(offsetYDp = it)) }
+                    }
+                    SlimGlassSlider("Camera Punch-Hole Gap", cfg.cameraGapDp, 28f..96f, "${cfg.cameraGapDp.toInt()} dp") {
+                        scope.launch { preferences.updateCutoutConfig(cfg.copy(cameraGapDp = it)) }
                     }
                 }
             } else {
@@ -761,7 +771,7 @@ private fun LyricsTab(
                 }
             }
             Text(
-                "${settings.lyricPlacement.subtitle}\nTip: On OriginOS or other expanding native islands, swipe the floating lyrics pill up/sideways to hide it temporarily, or choose Bottom Pill / Custom Y ≈ 212 dp to stay clear below the expanded card.",
+                "${settings.lyricPlacement.subtitle}\nTip: On OriginOS or other expanding native islands, swipe the floating lyrics pill up/sideways to hide it temporarily, or choose Below OS Card / Bottom Pill / Above Home Bar.",
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

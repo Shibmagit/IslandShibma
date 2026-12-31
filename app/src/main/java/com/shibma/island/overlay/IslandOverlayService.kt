@@ -639,7 +639,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
         val safeTopDp = if (cutout != null && CutoutMath.isValidTopCutout(cutout, screenW)) {
             (cutout.bottom / dens) + 8f
         } else 42f
-        val extraTop = if (currentSettings.islandMode == IslandMode.FULL_ISLAND) {
+        val extraTop = if (currentSettings.islandMode == IslandMode.FULL_ISLAND || isPillOverCamera(isExpanded = true)) {
             (safeTopDp.coerceIn(28f, 52f) - 10f).coerceAtLeast(0f)
         } else 0f
         val baseCardDp = when (activity) {
@@ -817,6 +817,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
                     cameraSafeTopDp = safeTopDp,
                     fixedSurfaceActive = fixedSurface,
                     isAboveStatusBar = activeWindowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                    pillOverlapsCamera = isPillOverCamera(uiState.isExpanded),
                     isVisible = pillVisible,
                     detachedLyricsActive = detachedLyrics,
                     tiltAngleRad = if (uiSettings.gyroTiltReflection) tiltAngle else null,
@@ -838,6 +839,19 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
         } else {
             DiagnosticsLog.log("Overlay", "Attach failed: ${added.exceptionOrNull()?.message}")
         }
+    }
+
+    private fun isPillOverCamera(isExpanded: Boolean): Boolean {
+        val dens = resources.displayMetrics.density.coerceAtLeast(0.5f)
+        val sw = screenWidthPx()
+        val cutout = detectedCutout ?: externalCutoutHint
+        val cfg = currentSettings.cutoutConfig
+        val targetY = computeTargetY(dens)
+        val pillH = ((if (isExpanded) 138f else cfg.heightDp.coerceIn(30f, 52f)) * dens).toInt()
+        val pillW = ((if (isExpanded) ((sw / dens) - 16f).coerceIn(288f, 400f) else cfg.widthDp.coerceIn(124f, 260f)) * dens).toInt()
+        val offsetXPx = if (currentSettings.islandMode == IslandMode.COMPANION) (cfg.companionXDp * dens).toInt() else (cfg.offsetXDp * dens).toInt()
+        val pillLeft = ((sw - pillW) / 2) + offsetXPx
+        return CutoutMath.pillOverlapsCutout(pillLeft, pillW, targetY, pillH, cutout, sw)
     }
 
     private fun effectiveStatusBarPx(density: Float): Int {
@@ -1248,7 +1262,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
             LyricPlacement.BELOW_CAMERA
         } else currentSettings.lyricPlacement
 
-        val avoidMainBottomPx = if (mainPillVisible && effectivePlace in setOf(LyricPlacement.BELOW_CAMERA, LyricPlacement.MID_TOP)) {
+        val avoidMainBottomPx = if (mainPillVisible && effectivePlace in setOf(LyricPlacement.BELOW_CAMERA, LyricPlacement.MID_TOP, LyricPlacement.BELOW_EXPANDED_CARD)) {
             computeMainPillBottomPx(dens, mainPillVisible = true)
         } else 0
 
@@ -1317,7 +1331,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
                     val effPlace = if (uiSettings.lyricPlacement == LyricPlacement.INSIDE_PILL) LyricPlacement.BELOW_CAMERA else uiSettings.lyricPlacement
                     val avoidBottom = if (
                         !(uiSettings.hideDuplicateSongInfo && uiSettings.islandMode == IslandMode.COMPANION) &&
-                        effPlace in setOf(LyricPlacement.BELOW_CAMERA, LyricPlacement.MID_TOP)
+                        effPlace in setOf(LyricPlacement.BELOW_CAMERA, LyricPlacement.MID_TOP, LyricPlacement.BELOW_EXPANDED_CARD)
                     ) computeMainPillBottomPx(d, mainPillVisible = true) else 0
                     val curPlace = LyricPlacementMath.compute(
                         placement = effPlace,

@@ -31,17 +31,22 @@ enum class AppThemeStyle(val displayName: String) {
 enum class LyricPlacement(val displayName: String, val subtitle: String) {
     INSIDE_PILL("Inside Pill", "Inline inside Companion pill (auto-moves below native island when Companion is centered)"),
     BELOW_CAMERA("Below Island", "Centered cleanly below native island / status bar"),
+    BELOW_EXPANDED_CARD("Below OS Card", "Parked at ~212 dp so even expanded Origin Island / Live Alerts never cover it"),
     LEFT_EDGE("Upper Left", "Pinned to upper-left edge below status bar"),
     RIGHT_EDGE("Upper Right", "Pinned to upper-right edge below status bar"),
     MID_TOP("Mid-Top Bar", "Subtitle-style floating bar slightly lower from top"),
     BOTTOM_FLOAT("Bottom Pill", "Floating pill near bottom — easy one-hand reading, never blocks top"),
+    BOTTOM_EDGE_LOW("Above Home Bar", "Ultra low-profile pill tucked right above the gesture bar"),
     CUSTOM_XY("Custom X / Y", "Move lyrics anywhere on screen using X & Y sliders")
 }
 
 enum class LyricDisplayMode(val displayName: String, val subtitle: String) {
     LINE_BY_LINE("Line by Line", "Smooth full-line crossfade"),
     WORD_BY_WORD("Word Highlight", "Highlights each word synced to playback"),
-    SINGLE_WORD_PULSE("Active Words", "Shows only the active 1–3 words (least blocking)")
+    SINGLE_WORD_PULSE("Active Words", "Shows only the active 1–3 words (least blocking)"),
+    KARAOKE_FILL("Karaoke Sweep", "Smooth left-to-right color sweep across the current phrase"),
+    DUAL_LINE_TELEPROMPTER("Current + Next", "2-line mini teleprompter showing active lyric + upcoming line or translation"),
+    PROGRESS_BAR_LINE("Line + Progress", "Full crisp line with a razor-thin synced phrase progress bar")
 }
 
 data class LiquidGlassOptions(

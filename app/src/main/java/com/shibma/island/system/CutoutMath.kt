@@ -55,6 +55,30 @@ object CutoutMath {
     }
 
     /**
+     * Exact 2D bounding-box check returning true when a pill at
+     * [pillLeftXPx..pillLeftXPx+pillWidthPx, pillTopYPx..pillTopYPx+pillHeightPx]
+     * physically intersects a valid top camera cutout (punch-hole / dual pill / notch).
+     * Guarantees NO content hides behind the camera in Companion Mode either!
+     */
+    fun pillOverlapsCutout(
+        pillLeftXPx: Int,
+        pillWidthPx: Int,
+        pillTopYPx: Int,
+        pillHeightPx: Int,
+        detectedCutout: CutoutRect?,
+        screenWidthPx: Int
+    ): Boolean {
+        if (!isValidTopCutout(detectedCutout, screenWidthPx)) return false
+        if (pillWidthPx <= 0 || pillHeightPx <= 0) return false
+        val c = detectedCutout!!
+        val pillRight = pillLeftXPx + pillWidthPx
+        val pillBottom = pillTopYPx + pillHeightPx
+        val overlapX = pillLeftXPx < c.right && pillRight > c.left
+        val overlapY = pillTopYPx < c.bottom && pillBottom > c.top
+        return overlapX && overlapY
+    }
+
+    /**
      * Computes exact safe horizontal gap (dp) covering the physical punch-hole camera
      * plus a 10dp optical margin so content NEVER hides behind the camera lens.
      */

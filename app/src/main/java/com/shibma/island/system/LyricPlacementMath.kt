@@ -72,11 +72,25 @@ object LyricPlacementMath {
                 yPx = (belowMainTopPx + (46f * d).toInt()).coerceAtMost(maxTopY),
                 maxWidthPx = availableWidthPx.coerceAtMost((340f * d).toInt())
             )
+            LyricPlacement.BELOW_EXPANDED_CARD -> FloatingLyricLayout(
+                horizontalAnchor = HorizontalAnchor.CENTER,
+                verticalAnchor = VerticalAnchor.TOP,
+                xPx = 0,
+                yPx = maxOf(belowMainTopPx, (212f * d).toInt()).coerceAtMost(maxTopY),
+                maxWidthPx = availableWidthPx.coerceAtMost((332f * d).toInt())
+            )
             LyricPlacement.BOTTOM_FLOAT -> FloatingLyricLayout(
                 horizontalAnchor = HorizontalAnchor.CENTER,
                 verticalAnchor = VerticalAnchor.BOTTOM,
                 xPx = 0,
                 yPx = (86f * d).toInt().coerceAtMost(maxTopY),
+                maxWidthPx = availableWidthPx.coerceAtMost((330f * d).toInt())
+            )
+            LyricPlacement.BOTTOM_EDGE_LOW -> FloatingLyricLayout(
+                horizontalAnchor = HorizontalAnchor.CENTER,
+                verticalAnchor = VerticalAnchor.BOTTOM,
+                xPx = 0,
+                yPx = (28f * d).toInt().coerceAtMost(maxTopY),
                 maxWidthPx = availableWidthPx.coerceAtMost((330f * d).toInt())
             )
             LyricPlacement.CUSTOM_XY -> {

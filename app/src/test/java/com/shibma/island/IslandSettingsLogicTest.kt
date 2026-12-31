@@ -56,7 +56,8 @@ class IslandSettingsLogicTest {
         assertTrue(defaults.showLyricSoundwave)
         assertFalse(defaults.companionCenteredOverCamera)
         assertEquals(LyricPlacement.BELOW_CAMERA, defaults.lyricPlacement)
-        assertEquals(7, LyricPlacement.entries.size)
+        assertEquals(9, LyricPlacement.entries.size)
+        assertEquals(6, com.shibma.island.core.LyricDisplayMode.entries.size)
     }
 
     @Test
