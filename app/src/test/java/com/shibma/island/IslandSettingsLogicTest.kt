@@ -88,4 +88,43 @@ class IslandSettingsLogicTest {
         assertFalse(settings.copy(hideDuplicateSongInfo = false).shouldHideMainCompanionPill(mediaNoLyrics, isExpanded = false))
         assertEquals(212f, settings.lyricCustomYDp, 0.01f)
     }
+
+    @Test
+    fun downloadProgressFormatsBadgeAsPercentAndPreservesSourcePackage() {
+        val dl = IslandActivity.TimerProgress(
+            id = "timer_chrome_1",
+            title = "shibma-island-staged-apks.zip",
+            subtitle = "Chrome · 97%",
+            progress = 0.97f,
+            remainingText = "18.68 MB / 19.24 MB",
+            isTimer = false,
+            packageName = "com.android.chrome",
+            appName = "Chrome"
+        )
+        assertEquals("97%", dl.compactBadgeText)
+        assertEquals("shibma-island-staged-apks.zip", dl.compactLabelText)
+        assertEquals("com.android.chrome", dl.packageName)
+
+        val indet = dl.copy(progress = -1f)
+        assertEquals("Live", indet.compactBadgeText)
+
+        val timer = IslandActivity.TimerProgress(
+            id = "timer_clock_1",
+            title = "Focus Timer",
+            subtitle = "Clock",
+            progress = 0.62f,
+            remainingText = "04:18",
+            isTimer = true,
+            packageName = "com.google.android.deskclock",
+            appName = "Clock"
+        )
+        assertEquals("04:18", timer.compactBadgeText)
+        assertEquals("04:18", timer.compactLabelText)
+
+        val otp = IslandActivity.OtpAlert("o1", "482913", "Messages", "OTP 482913", packageName = "com.google.android.apps.messaging")
+        assertEquals("com.google.android.apps.messaging", otp.packageName)
+
+        val ongoing = IslandActivity.OngoingCall("c1", "Maya", packageName = "com.google.android.dialer")
+        assertEquals("com.google.android.dialer", ongoing.packageName)
+    }
 }

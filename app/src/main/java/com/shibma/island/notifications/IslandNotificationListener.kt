@@ -109,15 +109,18 @@ class IslandNotificationListener : NotificationListenerService() {
         val isClockApp = sbn.packageName in clockPackages ||
             notification.category == Notification.CATEGORY_ALARM
         if (isClockApp && (sbn.isOngoing || notification.category == Notification.CATEGORY_ALARM)) {
+            val label = appLabel(sbn.packageName)
             _events.tryEmit(
                 ListenerEvent.ActivityPosted(
                     IslandActivity.TimerProgress(
                         id = "timer_${sbn.key}",
                         title = title.ifBlank { "Timer" },
-                        subtitle = appLabel(sbn.packageName),
+                        subtitle = label,
                         progress = if (progressMax > 0) (progressCur.toFloat() / progressMax).coerceIn(0f, 1f) else -1f,
                         remainingText = text,
                         isTimer = true,
+                        packageName = sbn.packageName,
+                        appName = label,
                         contentIntent = notification.contentIntent
                     )
                 )
@@ -126,16 +129,19 @@ class IslandNotificationListener : NotificationListenerService() {
         }
 
         if (progressMax > 0 || progressIndet) {
+            val label = appLabel(sbn.packageName)
             val pct = if (progressIndet) -1f else (progressCur.toFloat() / progressMax).coerceIn(0f, 1f)
             _events.tryEmit(
                 ListenerEvent.ActivityPosted(
                     IslandActivity.TimerProgress(
                         id = "timer_${sbn.key}",
-                        title = title.ifBlank { appLabel(sbn.packageName) },
-                        subtitle = if (progressIndet) "In progress" else "${(pct * 100).toInt()}%",
+                        title = title.ifBlank { label },
+                        subtitle = if (progressIndet) "$label · In progress" else "$label · ${(pct * 100).toInt()}%",
                         progress = pct,
                         remainingText = text,
                         isTimer = false,
+                        packageName = sbn.packageName,
+                        appName = label,
                         contentIntent = notification.contentIntent
                     )
                 )
@@ -155,7 +161,9 @@ class IslandNotificationListener : NotificationListenerService() {
                 id = "otp_${sbn.key}",
                 code = otpCode,
                 sourceApp = appLabel(sbn.packageName),
-                messagePreview = text.ifBlank { title }
+                messagePreview = text.ifBlank { title },
+                packageName = sbn.packageName,
+                contentIntent = notification.contentIntent
             )
             _events.tryEmit(ListenerEvent.OtpDetected(otp))
             return
@@ -226,6 +234,7 @@ class IslandNotificationListener : NotificationListenerService() {
                 callerName = caller,
                 callerDetail = text.ifBlank { "Incoming call" },
                 packageName = sbn.packageName,
+                contentIntent = notification.contentIntent,
                 answerIntent = answerAction?.actionIntent,
                 declineIntent = (declineAction ?: hangupAction)?.actionIntent
             )
@@ -233,6 +242,8 @@ class IslandNotificationListener : NotificationListenerService() {
             IslandActivity.OngoingCall(
                 id = "call_${sbn.key}",
                 callerName = caller,
+                packageName = sbn.packageName,
+                contentIntent = notification.contentIntent,
                 hangupIntent = (hangupAction ?: declineAction)?.actionIntent,
                 muteIntent = muteAction?.actionIntent
             )

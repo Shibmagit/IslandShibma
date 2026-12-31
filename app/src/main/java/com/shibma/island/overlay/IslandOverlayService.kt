@@ -1,7 +1,10 @@
 package com.shibma.island.overlay
 
+import android.app.ActivityOptions
 import android.app.Notification
+import android.app.ActivityOptions
 import android.app.NotificationChannel
+import android.app.ActivityOptions
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.RemoteInput
@@ -648,9 +651,10 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
             is IslandActivity.NotificationAlert -> {
                 if (activity.actions.any { it.hasRemoteInput }) 196f else 132f
             }
-            is IslandActivity.IncomingCall -> 132f
-            is IslandActivity.OngoingCall -> 118f
-            is IslandActivity.OtpAlert -> 128f
+            is IslandActivity.IncomingCall -> 142f
+            is IslandActivity.OngoingCall -> 126f
+            is IslandActivity.OtpAlert -> 138f
+            is IslandActivity.TimerProgress -> 138f
             else -> 116f
         }
         // Small headroom so shadows never clip, ZERO relayoutWindow() during animation!
@@ -1094,8 +1098,51 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
             }
         },
         onTriggerAction = { action -> performHaptic(); runCatching { action.pendingIntent?.send() } },
-        onOpenNotification = { notif -> performHaptic(); runCatching { notif.contentIntent?.send() }; applyOverlayState(priorityQueue.dismiss(notif.id)) }
+        onOpenNotification = { notif ->
+            performHaptic()
+            launchSourceApp(notif.packageName, notif.contentIntent)
+            collapseSmoothly()
+            applyOverlayState(priorityQueue.dismiss(notif.id))
+        },
+        onOpenSourceApp = { pkg, contentIntent, dismissId ->
+            performHaptic()
+            launchSourceApp(pkg, contentIntent)
+            collapseSmoothly()
+            if (dismissId != null) {
+                applyOverlayState(priorityQueue.dismiss(dismissId))
+            }
+        }
     )
+
+    private fun launchSourceApp(pkg: String, contentIntent: PendingIntent?) {
+        var launched = false
+        if (contentIntent != null) {
+            launched = runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    val opts = ActivityOptions.makeBasic()
+                        .setPendingIntentBackgroundActivityStartMode(
+                            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                        )
+                        .toBundle()
+                    contentIntent.send(this, 0, null, null, null, null, opts)
+                } else {
+                    contentIntent.send()
+                }
+            }.isSuccess
+        }
+        if (!launched && pkg.isNotBlank()) {
+            val launchIntent = packageManager.getLaunchIntentForPackage(pkg)
+                ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            if (launchIntent != null) {
+                launched = runCatching { startActivity(launchIntent) }.isSuccess
+            }
+        }
+        if (!launched) {
+            Toast.makeText(this, "Could not open app", Toast.LENGTH_SHORT).show()
+        } else {
+            DiagnosticsLog.log("Launch", "Opened source app: ${pkg.ifBlank { "PendingIntent" }}")
+        }
+    }
 
     private fun performHaptic() {
         if (!currentSettings.hapticFeedback) return
@@ -1113,12 +1160,12 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
     private fun triggerPreview(type: String) {
         previewTickJob?.cancel()
         when (type) {
-            "otp" -> pushActivity(IslandActivity.OtpAlert("preview_otp", "482913", "Shibma Demo", "Your verification code is 482913.", currentSettings.otpAutoClearSeconds))
+            "otp" -> pushActivity(IslandActivity.OtpAlert("preview_otp", "482913", "Shibma Demo", "Your verification code is 482913.", packageName = packageName, autoClearSeconds = currentSettings.otpAutoClearSeconds))
             "notification" -> pushActivity(IslandActivity.NotificationAlert("preview_notif", packageName, "Messages", "Alex", "Swipe up or toward camera to hide ✨", true, expiresAtMs = System.currentTimeMillis() + 10_000L))
             "call" -> pushActivity(IslandActivity.IncomingCall("preview_call", "Maya Sharma", "Preview Incoming Call", expiresAtMs = System.currentTimeMillis() + 10_000L))
             "charging" -> pushActivity(IslandActivity.ChargingBanner("preview_charge", 72, true, "44.0W", "Flash / Super fast charging", expiresAtMs = System.currentTimeMillis() + 6_500L))
             "bluetooth" -> pushActivity(IslandActivity.BluetoothBanner("preview_bt", "Buds Pro", 85, expiresAtMs = System.currentTimeMillis() + 6_500L))
-            "timer" -> pushActivity(IslandActivity.TimerProgress("preview_timer", "Focus Timer", "Clock", 0.62f, "04:18", expiresAtMs = System.currentTimeMillis() + 8_000L))
+            "timer" -> pushActivity(IslandActivity.TimerProgress("preview_timer", "Focus Timer", "Clock", 0.62f, "04:18", isTimer = true, packageName = packageName, appName = "Shibma Demo", expiresAtMs = System.currentTimeMillis() + 8_000L))
             else -> {
                 lyricsDismissedForTrackKey = null
                 val sampleLrc = LrcParser.parse(

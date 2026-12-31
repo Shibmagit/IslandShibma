@@ -211,6 +211,7 @@ sealed interface IslandActivity {
         val callerName: String,
         val callerDetail: String = "Incoming call",
         val packageName: String = "",
+        val contentIntent: PendingIntent? = null,
         val answerIntent: PendingIntent? = null,
         val declineIntent: PendingIntent? = null,
         override val createdAtMs: Long = System.currentTimeMillis(),
@@ -222,6 +223,8 @@ sealed interface IslandActivity {
     data class OngoingCall(
         override val id: String,
         val callerName: String,
+        val packageName: String = "",
+        val contentIntent: PendingIntent? = null,
         val startTimeMs: Long = System.currentTimeMillis(),
         val isMuted: Boolean = false,
         val isSpeakerOn: Boolean = false,
@@ -238,6 +241,8 @@ sealed interface IslandActivity {
         val code: String,
         val sourceApp: String,
         val messagePreview: String,
+        val packageName: String = "",
+        val contentIntent: PendingIntent? = null,
         val autoClearSeconds: Int = 45,
         override val createdAtMs: Long = System.currentTimeMillis(),
         override val expiresAtMs: Long? = createdAtMs + 18_000L
@@ -280,11 +285,28 @@ sealed interface IslandActivity {
         val progress: Float, // 0f..1f, or negative for indeterminate
         val remainingText: String = "",
         val isTimer: Boolean = true,
+        val packageName: String = "",
+        val appName: String = "",
         val contentIntent: PendingIntent? = null,
         override val createdAtMs: Long = System.currentTimeMillis(),
         override val expiresAtMs: Long? = null
     ) : IslandActivity {
         override val priority = IslandPriority.TIMER_PROGRESS
+
+        val compactBadgeText: String
+            get() = when {
+                !isTimer && progress >= 0f -> "${(progress.coerceIn(0f, 1f) * 100).toInt()}%"
+                isTimer && remainingText.isNotBlank() -> remainingText.take(5)
+                progress >= 0f -> "${(progress.coerceIn(0f, 1f) * 100).toInt()}%"
+                else -> "Live"
+            }
+
+        val compactLabelText: String
+            get() = if (!isTimer) {
+                title.ifBlank { remainingText.ifBlank { appName.ifBlank { "Download" } } }
+            } else {
+                remainingText.ifBlank { title }
+            }
     }
 
     data class ChargingBanner(

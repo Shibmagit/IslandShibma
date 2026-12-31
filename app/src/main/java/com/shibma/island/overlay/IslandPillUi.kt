@@ -1,5 +1,6 @@
 package com.shibma.island.overlay
 
+import android.app.PendingIntent
 import android.graphics.Bitmap
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
@@ -47,6 +48,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.BatteryAlert
@@ -56,6 +58,7 @@ import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MicOff
@@ -64,6 +67,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -148,6 +152,7 @@ data class IslandCallbacks(
     val onInlineReply: (NotificationActionItem, String) -> Unit,
     val onTriggerAction: (NotificationActionItem) -> Unit,
     val onOpenNotification: (IslandActivity.NotificationAlert) -> Unit,
+    val onOpenSourceApp: (String, PendingIntent?, String?) -> Unit = { _, _, _ -> },
     val onFocusNeeded: (Boolean) -> Unit = {}
 )
 
@@ -252,9 +257,9 @@ fun IslandPillOverlay(
             }
             is IslandActivity.OtpAlert -> 230.dp
             is IslandActivity.ChargingBanner -> 212.dp
-            is IslandActivity.BluetoothBanner -> 228.dp
-            is IslandActivity.TimerProgress -> 196.dp
-            else -> 252.dp
+            is IslandActivity.BluetoothBanner -> 212.dp
+            is IslandActivity.TimerProgress -> 176.dp
+            else -> 244.dp
         }.coerceAtMost(maxExpandedW)
     }
 
@@ -262,9 +267,10 @@ fun IslandPillOverlay(
         val baseCard = when (active) {
             is IslandActivity.MediaAndLyrics -> if (showLyrics && !active.lyrics?.lines.isNullOrEmpty()) 288.dp else 156.dp
             is IslandActivity.NotificationAlert -> if (active.actions.any { it.hasRemoteInput }) 196.dp else 132.dp
-            is IslandActivity.IncomingCall -> 132.dp
-            is IslandActivity.OngoingCall -> 118.dp
-            is IslandActivity.OtpAlert -> 128.dp
+            is IslandActivity.IncomingCall -> 142.dp
+            is IslandActivity.OngoingCall -> 126.dp
+            is IslandActivity.OtpAlert -> 138.dp
+            is IslandActivity.TimerProgress -> 138.dp
             else -> 116.dp
         }
         baseCard + if (settings.islandMode == IslandMode.FULL_ISLAND) (topPaddingForCamera - 10.dp).coerceAtLeast(0.dp) else 0.dp
@@ -421,7 +427,7 @@ fun IslandPillOverlay(
     val effectiveOpacity = if (isAboveStatusBar && settings.islandMode == IslandMode.FULL_ISLAND && !expanded) {
         palette.baseOpacity.coerceAtLeast(0.96f)
     } else {
-        palette.baseOpacity.coerceAtLeast(if (palette.isDark) 0.94f else 0.90f)
+        palette.baseOpacity.coerceAtLeast(if (palette.isDark) 0.96f else 0.92f)
     }
 
     Box(
@@ -724,7 +730,7 @@ private fun SplitCompactContent(
                 is IslandActivity.IncomingCall, is IslandActivity.OngoingCall -> Icon(Icons.Rounded.Call, null, tint = Color(0xFF34D399), modifier = Modifier.size(16.dp))
                 is IslandActivity.OtpAlert -> Icon(Icons.Rounded.ContentCopy, null, tint = accent, modifier = Modifier.size(15.dp))
                 is IslandActivity.NotificationAlert -> Icon(Icons.Rounded.Notifications, null, tint = accent, modifier = Modifier.size(15.dp))
-                is IslandActivity.TimerProgress -> Icon(Icons.Rounded.Timer, null, tint = accent, modifier = Modifier.size(15.dp))
+                is IslandActivity.TimerProgress -> Icon(progressIconFor(activity), null, tint = accent, modifier = Modifier.size(15.dp))
                 is IslandActivity.ChargingBanner -> Icon(if (activity.isLowBatteryWarning) Icons.Rounded.BatteryAlert else Icons.Rounded.BatteryChargingFull, null, tint = if (activity.isLowBatteryWarning) Color(0xFFFB7185) else Color(0xFF34D399), modifier = Modifier.size(16.dp))
                 is IslandActivity.BluetoothBanner -> Icon(Icons.Rounded.BluetoothAudio, null, tint = accent, modifier = Modifier.size(16.dp))
                 IslandActivity.Idle -> Unit
@@ -741,7 +747,7 @@ private fun SplitCompactContent(
                 is IslandActivity.OngoingCall -> Box(Modifier.size(7.dp).clip(CircleShape).background(Color(0xFF34D399)))
                 is IslandActivity.OtpAlert -> Text(activity.code.takeLast(4), color = palette.pillText, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
                 is IslandActivity.NotificationAlert -> Box(Modifier.size(7.dp).clip(CircleShape).background(accent))
-                is IslandActivity.TimerProgress -> Text(activity.remainingText.ifBlank { "${(activity.progress.coerceAtLeast(0f) * 100).toInt()}%" }.take(5), color = accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, fontFamily = fontFamily, maxLines = 1)
+                is IslandActivity.TimerProgress -> Text(activity.compactBadgeText, color = accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, fontFamily = fontFamily, maxLines = 1)
                 is IslandActivity.ChargingBanner -> Text("${activity.batteryPercent}%", color = if (activity.isLowBatteryWarning) Color(0xFFFB7185) else Color(0xFF34D399), fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 is IslandActivity.BluetoothBanner -> Text(activity.batteryPercent?.let { "$it%" } ?: "BT", color = accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
                 IslandActivity.Idle -> Unit
@@ -820,9 +826,19 @@ private fun CompanionCompactContent(
                 Text("${activity.title} · ${activity.text}", color = palette.pillText, fontSize = 12.sp, fontFamily = fontFamily, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             }
             is IslandActivity.TimerProgress -> {
-                Icon(Icons.Rounded.Timer, null, tint = accent, modifier = Modifier.size(15.dp))
-                Text(activity.remainingText.ifBlank { activity.title }, color = palette.pillText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFamily = fontFamily, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                if (activity.progress >= 0f) Text("${(activity.progress * 100).toInt()}%", color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Icon(progressIconFor(activity), null, tint = accent, modifier = Modifier.size(15.dp))
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(activity.compactLabelText, color = palette.pillText, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = fontFamily, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (activity.progress >= 0f) {
+                        LinearProgressIndicator(
+                            progress = { activity.progress.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth().height(2.dp).clip(RoundedCornerShape(1.dp)),
+                            color = accent,
+                            trackColor = palette.pillSubtext.copy(alpha = 0.25f)
+                        )
+                    }
+                }
+                Text(activity.compactBadgeText, color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             }
             is IslandActivity.ChargingBanner -> {
                 val tint = if (activity.isLowBatteryWarning) Color(0xFFFB7185) else Color(0xFF34D399)
@@ -878,10 +894,22 @@ private fun ExpandedMediaLyricsCard(
     val fontFamily = if (palette.isGlyphDotted) FontFamily.Monospace else FontFamily.SansSerif
 
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        MiniAlbumArt(track.albumArt, accent, sizeDp = 44, cornerDp = 12)
-        Column(modifier = Modifier.weight(1f)) {
-            Text(track.title, color = palette.pillText, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = fontFamily, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(track.artist.ifBlank { track.album }, color = palette.pillSubtext, fontSize = 11.5.sp, fontFamily = fontFamily, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(enabled = track.packageName.isNotBlank()) {
+                    callbacks.onUserInteraction()
+                    callbacks.onOpenSourceApp(track.packageName, null, null)
+                },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            MiniAlbumArt(track.albumArt, accent, sizeDp = 44, cornerDp = 12)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(track.title, color = palette.pillText, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = fontFamily, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(track.artist.ifBlank { track.album }, color = palette.pillSubtext, fontSize = 11.5.sp, fontFamily = fontFamily, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
         Box(
             modifier = Modifier
@@ -974,8 +1002,21 @@ private fun ExpandedMediaLyricsCard(
 
 @Composable
 private fun ExpandedIncomingCallCard(call: IslandActivity.IncomingCall, palette: IslandGlassPalette, callbacks: IslandCallbacks) {
-    Text(call.callerName, color = palette.pillText, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-    Text(call.callerDetail, color = palette.pillSubtext, fontSize = 12.sp)
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .clickable(enabled = call.contentIntent != null || call.packageName.isNotBlank()) {
+                    callbacks.onOpenSourceApp(call.packageName, call.contentIntent, null)
+                }
+        ) {
+            Text(call.callerName, color = palette.pillText, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(call.callerDetail, color = palette.pillSubtext, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (call.contentIntent != null || call.packageName.isNotBlank()) {
+            OpenAppChip(Color(0xFF34D399), palette) { callbacks.onOpenSourceApp(call.packageName, call.contentIntent, null) }
+        }
+    }
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Button(onClick = { callbacks.onCallDecline(call) }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE11D48)), shape = RoundedCornerShape(16.dp), modifier = Modifier.weight(1f)) { Icon(Icons.Rounded.CallEnd, null, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("Decline") }
         Button(onClick = { callbacks.onCallAnswer(call) }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669)), shape = RoundedCornerShape(16.dp), modifier = Modifier.weight(1f)) { Icon(Icons.Rounded.Call, null, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("Answer") }
@@ -984,7 +1025,22 @@ private fun ExpandedIncomingCallCard(call: IslandActivity.IncomingCall, palette:
 
 @Composable
 private fun ExpandedOngoingCallCard(call: IslandActivity.OngoingCall, palette: IslandGlassPalette, callbacks: IslandCallbacks) {
-    Text(call.callerName, color = palette.pillText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            call.callerName,
+            color = palette.pillText,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).clickable(enabled = call.contentIntent != null || call.packageName.isNotBlank()) {
+                callbacks.onOpenSourceApp(call.packageName, call.contentIntent, null)
+            }
+        )
+        if (call.contentIntent != null || call.packageName.isNotBlank()) {
+            OpenAppChip(Color(0xFF34D399), palette) { callbacks.onOpenSourceApp(call.packageName, call.contentIntent, null) }
+        }
+    }
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
         IconButton(onClick = { callbacks.onCallMute(call) }) { Icon(Icons.Rounded.MicOff, "Mute", tint = palette.pillText) }
         IconButton(onClick = callbacks.onCallSpeaker) { Icon(Icons.AutoMirrored.Rounded.VolumeUp, "Speaker", tint = palette.pillText) }
@@ -994,17 +1050,22 @@ private fun ExpandedOngoingCallCard(call: IslandActivity.OngoingCall, palette: I
 
 @Composable
 private fun ExpandedOtpCard(otp: IslandActivity.OtpAlert, palette: IslandGlassPalette, accent: Color, callbacks: IslandCallbacks) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.weight(1f)) {
-            Text("${otp.sourceApp} verification code", color = palette.pillSubtext, fontSize = 11.5.sp)
-            Text(otp.code, color = palette.pillText, fontSize = 24.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, letterSpacing = 3.sp)
+            Text("${otp.sourceApp} verification code", color = palette.pillSubtext, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(otp.code, color = palette.pillText, fontSize = 23.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, letterSpacing = 2.5.sp)
         }
-        Button(onClick = { callbacks.onCopyOtp(otp.code, otp.autoClearSeconds) }, colors = ButtonDefaults.buttonColors(containerColor = accent), shape = RoundedCornerShape(14.dp)) {
-            Icon(Icons.Rounded.ContentCopy, null, tint = if (palette.isDark) Color(0xFF041410) else Color.White, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(6.dp))
-            Text("Copy", color = if (palette.isDark) Color(0xFF041410) else Color.White, fontWeight = FontWeight.Bold)
+        Button(onClick = { callbacks.onCopyOtp(otp.code, otp.autoClearSeconds) }, colors = ButtonDefaults.buttonColors(containerColor = accent), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), shape = RoundedCornerShape(14.dp)) {
+            Icon(Icons.Rounded.ContentCopy, null, tint = if (palette.isDark) Color(0xFF041410) else Color.White, modifier = Modifier.size(15.dp)); Spacer(Modifier.width(5.dp))
+            Text("Copy", color = if (palette.isDark) Color(0xFF041410) else Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
         }
     }
-    Text(otp.messagePreview, color = palette.pillSubtext, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(otp.messagePreview, color = palette.pillSubtext, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (otp.contentIntent != null || otp.packageName.isNotBlank()) {
+            OpenAppChip(accent, palette) { callbacks.onOpenSourceApp(otp.packageName, otp.contentIntent, otp.id) }
+        }
+    }
 }
 
 @Composable
@@ -1015,12 +1076,13 @@ private fun ExpandedNotificationCard(notif: IslandActivity.NotificationAlert, pa
         if (replyAction != null) callbacks.onFocusNeeded(true)
         onDispose { if (replyAction != null) callbacks.onFocusNeeded(false) }
     }
-    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Column(modifier = Modifier.weight(1f).clickable { callbacks.onOpenNotification(notif) }) {
             Text(notif.appName, color = accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             Text(notif.title, color = palette.pillText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(notif.text, color = palette.pillSubtext, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
+        OpenAppChip(accent, palette) { callbacks.onOpenNotification(notif) }
         IconButton(onClick = { callbacks.onDismiss(notif.id) }, modifier = Modifier.size(28.dp)) { Icon(Icons.Rounded.Close, "Dismiss", tint = palette.pillSubtext, modifier = Modifier.size(18.dp)) }
     }
     if (replyAction != null) {
@@ -1033,12 +1095,71 @@ private fun ExpandedNotificationCard(notif: IslandActivity.NotificationAlert, pa
 
 @Composable
 private fun ExpandedTimerCard(timer: IslandActivity.TimerProgress, palette: IslandGlassPalette, accent: Color, callbacks: IslandCallbacks) {
-    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Rounded.Timer, null, tint = accent); Spacer(Modifier.width(8.dp))
-        Column(modifier = Modifier.weight(1f)) { Text(timer.title, color = palette.pillText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold); Text(timer.remainingText.ifBlank { timer.subtitle }, color = palette.pillSubtext, fontSize = 12.sp) }
+    val canOpen = timer.contentIntent != null || timer.packageName.isNotBlank()
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(enabled = canOpen) { callbacks.onOpenSourceApp(timer.packageName, timer.contentIntent, null) },
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(progressIconFor(timer), null, tint = accent, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(8.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(timer.title, color = palette.pillText, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    buildString {
+                        if (timer.appName.isNotBlank()) append(timer.appName)
+                        val detail = timer.remainingText.ifBlank { timer.subtitle }
+                        if (detail.isNotBlank() && !detail.equals(timer.appName, ignoreCase = true)) {
+                            if (isNotEmpty()) append(" · ")
+                            append(detail)
+                        }
+                    },
+                    color = palette.pillSubtext,
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (canOpen) {
+            OpenAppChip(accent, palette) { callbacks.onOpenSourceApp(timer.packageName, timer.contentIntent, null) }
+        }
         IconButton(onClick = { callbacks.onDismiss(timer.id) }, modifier = Modifier.size(28.dp)) { Icon(Icons.Rounded.Close, "Dismiss", tint = palette.pillSubtext, modifier = Modifier.size(18.dp)) }
     }
-    if (timer.progress >= 0f) LinearProgressIndicator(progress = { timer.progress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)), color = accent, trackColor = palette.pillSubtext.copy(alpha = 0.24f))
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (timer.progress >= 0f) {
+            LinearProgressIndicator(progress = { timer.progress.coerceIn(0f, 1f) }, modifier = Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(2.dp)), color = accent, trackColor = palette.pillSubtext.copy(alpha = 0.24f))
+            Text("${(timer.progress.coerceIn(0f, 1f) * 100).toInt()}%", color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        } else {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)), color = accent, trackColor = palette.pillSubtext.copy(alpha = 0.24f))
+        }
+    }
+}
+
+@Composable
+private fun OpenAppChip(accent: Color, palette: IslandGlassPalette, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(accent.copy(alpha = if (palette.isDark) 0.20f else 0.14f))
+            .border(0.6.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Icon(Icons.AutoMirrored.Rounded.OpenInNew, "Open app", tint = accent, modifier = Modifier.size(12.dp))
+        Text("Open", color = accent, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+private fun progressIconFor(activity: IslandActivity.TimerProgress) = when {
+    activity.isTimer -> Icons.Rounded.Timer
+    activity.progress < 0f -> Icons.Rounded.Sync
+    else -> Icons.Rounded.Download
 }
 
 @Composable
