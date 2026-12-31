@@ -100,11 +100,14 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.shibma.island.BuildConfig
 import com.shibma.island.IslandApplication
 import com.shibma.island.R
+import com.shibma.island.core.AppThemeStyle
 import com.shibma.island.core.BatteryGuard
 import com.shibma.island.core.CutoutPreset
 import com.shibma.island.core.DiagnosticsLog
 import com.shibma.island.core.IslandMode
 import com.shibma.island.core.IslandSettings
+import com.shibma.island.core.LyricDisplayMode
+import com.shibma.island.core.LyricPlacement
 import com.shibma.island.core.RotationDockMode
 import com.shibma.island.core.SwipeGestureAction
 import com.shibma.island.core.ThemeStyle
@@ -202,6 +205,7 @@ fun HomeSettingsScreen(
                     onRequestBluetooth = onRequestBluetooth,
                     onOpenStandby = { context.startActivity(Intent(context, StandbyLyricsActivity::class.java)) },
                     onThemeClick = { tab = DashboardTab.ISLAND },
+                    onAppThemeChange = { scope.launch { preferences.updateAppTheme(it) } },
                     onResetOnboarding = { scope.launch { preferences.resetOnboarding() } }
                 )
                 DashboardTab.ISLAND -> IslandConfigTab(settings, preferences, onSnapBehindCamera)
@@ -231,6 +235,7 @@ private fun HomeTab(
     onRequestBluetooth: () -> Unit,
     onOpenStandby: () -> Unit,
     onThemeClick: () -> Unit,
+    onAppThemeChange: (AppThemeStyle) -> Unit,
     onResetOnboarding: () -> Unit
 ) {
     val context = LocalContext.current
@@ -323,6 +328,25 @@ private fun HomeTab(
                     Text("12 Themes", fontSize = 12.sp)
                 }
             }
+        }
+
+        // Separate App UI Theme selector (never affects the Island theme!)
+        GlassCard {
+            Text("App Theme (Separate from Island)", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                AppThemeStyle.entries.forEach { t ->
+                    FilterChip(
+                        selected = settings.appThemeStyle == t,
+                        onClick = { onAppThemeChange(t) },
+                        label = { Text(t.displayName, fontSize = 11.5.sp) }
+                    )
+                }
+            }
+            Text(
+                "Changing Island themes in the Island tab only styles the floating pill, lyrics & standby screen — never this app.",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
 
         // Test Triggers (2 neat rows — zero clipping!)
@@ -418,9 +442,49 @@ private fun IslandConfigTab(
             }
         }
 
-        // Optical Liquid Glass & Color Controls
+        // Optical Liquid Glass & Color Controls (BitChord-style independent toggles!)
         GlassCard {
-            Text("Optical Glass & Color Tuning", fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp)
+            val gOpts = settings.glassOptions
+            Text("Liquid Glass & BitChord Reflections", fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp)
+            SwitchRow("Enable Liquid Glass shader", "Master toggle for optical capsule surface", gOpts.enabled) {
+                scope.launch { preferences.updateGlassOptions(gOpts.copy(enabled = it)) }
+            }
+            SwitchRow("Directional rim reflection", "BitChord dual opposite-bevel catch-light", gOpts.directionalReflection) {
+                scope.launch { preferences.updateGlassOptions(gOpts.copy(directionalReflection = it)) }
+            }
+            SwitchRow("Ambient edge reflection", "Top-left skylight catch-light rim", gOpts.ambientReflection) {
+                scope.launch { preferences.updateGlassOptions(gOpts.copy(ambientReflection = it)) }
+            }
+            SwitchRow("7-band prism dispersion", "BitChord / Kyant0 spectral corner rainbow", gOpts.prismDispersion) {
+                scope.launch { preferences.updateGlassOptions(gOpts.copy(prismDispersion = it)) }
+            }
+            SwitchRow("Specular caustic sweep", "Gentle animated sheen across top bezel", gOpts.causticSweep) {
+                scope.launch { preferences.updateGlassOptions(gOpts.copy(causticSweep = it)) }
+            }
+            SwitchRow("Tap liquid ripple", "Fluid wave when tapping the glass capsule", gOpts.tapRipple) {
+                scope.launch { preferences.updateGlassOptions(gOpts.copy(tapRipple = it)) }
+            }
+            SwitchRow("Glass performance mode", "Static shader for max battery & 120Hz", gOpts.performanceMode) {
+                scope.launch { preferences.updateGlassOptions(gOpts.copy(performanceMode = it)) }
+            }
+            SlimGlassSlider(
+                label = "Reflection Angle",
+                value = Math.toDegrees(gOpts.reflectionAngleRad.toDouble()).toFloat(),
+                range = 0f..180f,
+                valueText = "${Math.toDegrees(gOpts.reflectionAngleRad.toDouble()).toInt()}°",
+                step = 5f
+            ) {
+                scope.launch { preferences.updateGlassOptions(gOpts.copy(reflectionAngleRad = Math.toRadians(it.toDouble()).toFloat())) }
+            }
+            SlimGlassSlider(
+                label = "Reflection Falloff (Sharpness)",
+                value = gOpts.reflectionFalloff,
+                range = 0.8f..4.2f,
+                valueText = "${"%.1f".format(gOpts.reflectionFalloff)}",
+                step = 0.1f
+            ) {
+                scope.launch { preferences.updateGlassOptions(gOpts.copy(reflectionFalloff = it)) }
+            }
             SlimGlassSlider(
                 label = "Preview Refraction / Rim Bend",
                 value = settings.glassRefraction,
@@ -581,7 +645,28 @@ private fun IslandConfigTab(
 
         // Behavior & Battery
         GlassCard {
-            Text("Behavior & Battery", fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp)
+            Text("Inactivity, 120Hz & Battery", fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp)
+            SwitchRow("Prefer 120Hz refresh rate", "Requests highest display mode for butter-smooth morphs", settings.highRefresh120Hz) {
+                scope.launch { preferences.updateBehaviorTimers(settings.autoCollapseSeconds, settings.pauseAutoHideSeconds, it) }
+            }
+            SlimGlassSlider(
+                label = "Auto-collapse expanded card",
+                value = settings.autoCollapseSeconds.toFloat(),
+                range = 0f..30f,
+                valueText = if (settings.autoCollapseSeconds == 0) "Off" else "${settings.autoCollapseSeconds}s",
+                step = 1f
+            ) {
+                scope.launch { preferences.updateBehaviorTimers(it.toInt(), settings.pauseAutoHideSeconds, settings.highRefresh120Hz) }
+            }
+            SlimGlassSlider(
+                label = "Auto-hide paused music",
+                value = settings.pauseAutoHideSeconds.toFloat(),
+                range = 0f..60f,
+                valueText = if (settings.pauseAutoHideSeconds == 0) "Never" else "${settings.pauseAutoHideSeconds}s",
+                step = 5f
+            ) {
+                scope.launch { preferences.updateBehaviorTimers(settings.autoCollapseSeconds, it.toInt(), settings.highRefresh120Hz) }
+            }
             SwitchRow("Lock position", "Prevent accidental dragging", settings.positionLocked) {
                 scope.launch { preferences.updatePositionLocked(it) }
             }
@@ -634,6 +719,41 @@ private fun LyricsTab(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text("Synced Lyrics Engine", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+
+        GlassCard {
+            Text("Lyric Placement & Word-Sync", fontWeight = FontWeight.SemiBold)
+            Text("Placement (non-blocking options)", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                LyricPlacement.entries.forEach { place ->
+                    FilterChip(
+                        selected = settings.lyricPlacement == place,
+                        onClick = { scope.launch { preferences.updateLyricPresentation(place, settings.lyricDisplayMode, settings.lyricLeadOffsetMs) } },
+                        label = { Text(place.displayName, fontSize = 11.5.sp) }
+                    )
+                }
+            }
+            Text(settings.lyricPlacement.subtitle, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Display Style", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                LyricDisplayMode.entries.forEach { dm ->
+                    FilterChip(
+                        selected = settings.lyricDisplayMode == dm,
+                        onClick = { scope.launch { preferences.updateLyricPresentation(settings.lyricPlacement, dm, settings.lyricLeadOffsetMs) } },
+                        label = { Text(dm.displayName, fontSize = 11.5.sp) }
+                    )
+                }
+            }
+            Text(settings.lyricDisplayMode.subtitle, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            SlimGlassSlider(
+                label = "Lyric Lead Time (+ = earlier)",
+                value = settings.lyricLeadOffsetMs.toFloat(),
+                range = -1500f..1500f,
+                valueText = "${if (settings.lyricLeadOffsetMs > 0) "+" else ""}${settings.lyricLeadOffsetMs} ms",
+                step = 50f
+            ) {
+                scope.launch { preferences.updateLyricPresentation(settings.lyricPlacement, settings.lyricDisplayMode, it.toLong()) }
+            }
+        }
 
         GlassCard {
             Text("Per-Mode Lyrics Control", fontWeight = FontWeight.SemiBold)

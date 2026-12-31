@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.isSystemInDarkTheme
+import com.shibma.island.core.AppThemeStyle
 import com.shibma.island.core.ThemeStyle
 
 private val LiquidGlassDarkColors = darkColorScheme(
@@ -310,28 +311,28 @@ fun glassPaletteFor(
     }
 }
 
+/**
+ * App-only Material 3 theme — completely separated from the Island overlay theme!
+ */
 @Composable
 fun ShibmaIslandTheme(
-    themeStyle: ThemeStyle = ThemeStyle.LIQUID_GLASS_DARK,
+    appThemeStyle: AppThemeStyle = AppThemeStyle.DARK,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
     val systemDark = isSystemInDarkTheme()
-    val colorScheme = when (themeStyle) {
-        ThemeStyle.IOS_DYNAMIC_BLACK,
-        ThemeStyle.NOTHING_GLYPH,
-        ThemeStyle.REALME_MINI_CAPSULE,
-        ThemeStyle.REDMI_HYPER_ISLAND -> SolidBlackColors
-        ThemeStyle.LIQUID_GLASS_LIGHT,
-        ThemeStyle.IOS_CLEAR_GLASS -> LiquidGlassLightColors
-        ThemeStyle.MATERIAL_YOU -> {
+    val colorScheme = when (appThemeStyle) {
+        AppThemeStyle.SYSTEM -> if (systemDark) LiquidGlassDarkColors else LiquidGlassLightColors
+        AppThemeStyle.DARK -> LiquidGlassDarkColors
+        AppThemeStyle.LIGHT -> LiquidGlassLightColors
+        AppThemeStyle.AMOLED -> SolidBlackColors
+        AppThemeStyle.MATERIAL_YOU -> {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 if (systemDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
             } else {
                 if (systemDark) LiquidGlassDarkColors else LiquidGlassLightColors
             }
         }
-        else -> LiquidGlassDarkColors
     }
 
     MaterialTheme(

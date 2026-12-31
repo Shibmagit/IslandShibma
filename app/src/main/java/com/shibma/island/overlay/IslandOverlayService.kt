@@ -122,8 +122,16 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
     private var statusBarHeightPx: Int = 0
     private var lastInsetSignature: String = ""
     private val _isWindowFixedExpanded = MutableStateFlow(false)
+    private val _isPillVisible = MutableStateFlow(false)
     private var isWindowFixedExpanded = false
+    private var visibilityGeneration = 0L
     private var collapseShrinkJob: Job? = null
+    private var exitDetachJob: Job? = null
+    private var autoCollapseJob: Job? = null
+    private var pauseAutoHideJob: Job? = null
+    private var pausedHidden = false
+    private var lastTrackKeyForPause: String? = null
+    private var lastPlayingForPause: Boolean? = null
 
     private var lyricsFetchJob: Job? = null
     private var lyricsTickJob: Job? = null
@@ -196,6 +204,9 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
         super.onDestroy()
         _isRunning.value = false
         collapseShrinkJob?.cancel()
+        exitDetachJob?.cancel()
+        autoCollapseJob?.cancel()
+        pauseAutoHideJob?.cancel()
         detachOverlay()
         previewTickJob?.cancel()
         lyricsFetchJob?.cancel()
@@ -311,6 +322,25 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
                     return@collect
                 }
                 previewTickJob?.cancel()
+                val trackChanged = lastTrackKeyForPause != track.trackKey
+                val playChanged = lastPlayingForPause != track.isPlaying
+                lastTrackKeyForPause = track.trackKey
+                lastPlayingForPause = track.isPlaying
+
+                // Islandify smart pause auto-hide: keep pill briefly when paused, then smoothly exit!
+                if (track.isPlaying || trackChanged) {
+                    pauseAutoHideJob?.cancel()
+                    pausedHidden = false
+                } else if (playChanged && !track.isPlaying && currentSettings.pauseAutoHideSeconds > 0) {
+                    pauseAutoHideJob?.cancel()
+                    pauseAutoHideJob = serviceScope.launch {
+                        delay(currentSettings.pauseAutoHideSeconds * 1000L)
+                        pausedHidden = true
+                        DiagnosticsLog.log("AutoHide", "Hiding paused media after ${currentSettings.pauseAutoHideSeconds}s")
+                        applyOverlayState(priorityQueue.snapshot())
+                    }
+                }
+
                 foregroundMonitor.startIfNeeded(
                     scope = serviceScope,
                     enabled = currentSettings.autoHideInPlayer && track.isPlaying && systemMonitor.isScreenInteractive.value
@@ -404,7 +434,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
                 val clampedPos = if (curTrack.durationMs > 0L) rawPos.coerceIn(0L, curTrack.durationMs) else rawPos
                 _playbackProgressMs.value = clampedPos
 
-                val idx = lyrics.activeLineIndex(clampedPos, offset)
+                val idx = lyrics.activeLineIndex(clampedPos, offset + currentSettings.lyricLeadOffsetMs)
                 val currentMedia = _islandState.value.active as? IslandActivity.MediaAndLyrics
                 if (currentMedia != null && currentMedia.id == "active_media" && currentMedia.activeLineIndex != idx) {
                     applyOverlayState(
@@ -413,15 +443,18 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
                         )
                     )
                 }
-                val nextDelay = lyrics.nextLineDelayMs(clampedPos, curTrack.playbackSpeed, offset)
-                delay(
+                val nextDelay = lyrics.nextLineDelayMs(clampedPos, curTrack.playbackSpeed, offset + currentSettings.lyricLeadOffsetMs)
+                val sleepMs = if (currentSettings.lyricDisplayMode != com.shibma.island.core.LyricDisplayMode.LINE_BY_LINE) {
+                    if (BatteryGuard.isPowerSaveMode(this@IslandOverlayService)) 320L else 150L
+                } else {
                     BatteryGuard.lyricsSleepDelayMs(
                         isExpanded = _islandState.value.isExpanded,
                         isPlaying = curTrack.isPlaying,
                         powerSaveMode = BatteryGuard.isPowerSaveMode(this@IslandOverlayService),
                         nextLineDelayMs = nextDelay
                     )
-                )
+                }
+                delay(sleepMs)
             }
         }
     }
@@ -448,11 +481,39 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
             state.active !is IslandActivity.IncomingCall && state.active !is IslandActivity.OtpAlert
         ) return true to "Landscape fullscreen"
         val activeMedia = state.active as? IslandActivity.MediaAndLyrics
-        if (activeMedia != null && activeMedia.id == "active_media" && currentSettings.autoHideInPlayer) {
-            val topPkg = foregroundMonitor.foregroundPackage.value
-            if (topPkg != null && topPkg == activeMedia.track.packageName) return true to "Inside music player"
+        if (activeMedia != null && activeMedia.id == "active_media") {
+            if (pausedHidden && !activeMedia.track.isPlaying) return true to "Paused auto-hide"
+            if (currentSettings.autoHideInPlayer) {
+                val topPkg = foregroundMonitor.foregroundPackage.value
+                if (topPkg != null && topPkg == activeMedia.track.packageName) return true to "Inside music player"
+            }
         }
         return false to ""
+    }
+
+    private fun scheduleAutoCollapse() {
+        autoCollapseJob?.cancel()
+        val sec = currentSettings.autoCollapseSeconds
+        if (sec <= 0 || !_islandState.value.isExpanded || inputFocusRequested) return
+        autoCollapseJob = serviceScope.launch {
+            delay(sec * 1000L)
+            if (_islandState.value.isExpanded && !inputFocusRequested) {
+                collapseSmoothly()
+            }
+        }
+    }
+
+    private fun collapseSmoothly() {
+        collapseShrinkJob?.cancel()
+        autoCollapseJob?.cancel()
+        inputFocusRequested = false
+        _islandState.value = _islandState.value.copy(isExpanded = false)
+        collapseShrinkJob = serviceScope.launch {
+            delay(205L)
+            if (!_islandState.value.isExpanded) {
+                setWindowExpandedSurface(false)
+            }
+        }
     }
 
     private fun canDrawAnyOverlay(): Boolean {
@@ -472,12 +533,41 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
         _islandState.value = finalState
 
         if (suppressed || !canDrawAnyOverlay()) {
-            detachOverlay()
+            // Smooth GPU exit animation before detaching WindowManager view (race-safe generation counter!)
+            if (overlayView != null && _isPillVisible.value) {
+                val exitGen = ++visibilityGeneration
+                _isPillVisible.value = false
+                autoCollapseJob?.cancel()
+                exitDetachJob?.cancel()
+                exitDetachJob = serviceScope.launch {
+                    delay(205L)
+                    if (exitGen == visibilityGeneration && !_isPillVisible.value) {
+                        detachOverlay()
+                    }
+                }
+            } else if (overlayView == null) {
+                detachOverlay()
+            }
             return
         }
+
+        // Cancel any pending exit and smoothly bloom in!
+        visibilityGeneration += 1L
+        exitDetachJob?.cancel()
+        val wasDetached = overlayView == null
         ensureOverlayAttached()
+        if (wasDetached) {
+            _isPillVisible.value = false
+            serviceScope.launch {
+                delay(16L)
+                _isPillVisible.value = true
+            }
+        } else {
+            _isPillVisible.value = true
+        }
         if (finalState.isExpanded) {
             setWindowExpandedSurface(true, finalState.active)
+            scheduleAutoCollapse()
         } else if (!isWindowFixedExpanded) {
             updateWindowFlags(false)
             applyPos()
@@ -597,6 +687,12 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                if (currentSettings.highRefresh120Hz) {
+                    runCatching {
+                        val best = (hostCtx.display ?: appWindowManager.defaultDisplay)?.supportedModes?.maxByOrNull { it.refreshRate }
+                        if (best != null && best.refreshRate >= 90f) preferredDisplayModeId = best.modeId
+                    }
+                }
             } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
@@ -644,6 +740,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
                 val uiState by islandState.collectAsState()
                 val uiSettings by _settingsFlow.collectAsState()
                 val fixedSurface by _isWindowFixedExpanded.collectAsState()
+                val pillVisible by _isPillVisible.collectAsState()
                 val dens = resources.displayMetrics.density.coerceAtLeast(0.5f)
                 val sw = screenWidthPx()
                 val cutout = detectedCutout ?: externalCutoutHint
@@ -660,6 +757,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
                     cameraSafeTopDp = safeTopDp,
                     fixedSurfaceActive = fixedSurface,
                     isAboveStatusBar = activeWindowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                    isVisible = pillVisible,
                     progressMsFlow = playbackProgressMs,
                     callbacks = callbacks
                 )
@@ -796,36 +894,23 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
             val expanding = !cur.isExpanded
             collapseShrinkJob?.cancel()
             if (expanding) {
-                // Pre-allocate the fixed SurfaceFlinger buffer ONCE, wait 1 frame, then animate cleanly on GPU!
                 setWindowExpandedSurface(true, cur.active)
                 serviceScope.launch {
                     delay(16L)
                     _islandState.value = _islandState.value.copy(isExpanded = true)
+                    scheduleAutoCollapse()
                     restartLyricsTicker()
                 }
             } else {
-                inputFocusRequested = false
-                _islandState.value = cur.copy(isExpanded = false)
-                // Shrink surface ONCE *after* the 190ms fluid collapse animation finishes!
-                collapseShrinkJob = serviceScope.launch {
-                    delay(210L)
-                    if (!_islandState.value.isExpanded) {
-                        setWindowExpandedSurface(false)
-                    }
-                }
+                collapseSmoothly()
             }
         },
         onCollapse = {
             performHaptic()
-            collapseShrinkJob?.cancel()
-            inputFocusRequested = false
-            _islandState.value = _islandState.value.copy(isExpanded = false)
-            collapseShrinkJob = serviceScope.launch {
-                delay(210L)
-                if (!_islandState.value.isExpanded) {
-                    setWindowExpandedSurface(false)
-                }
-            }
+            collapseSmoothly()
+        },
+        onUserInteraction = {
+            if (_islandState.value.isExpanded) scheduleAutoCollapse()
         },
         onCycleNext = {
             performHaptic()
@@ -842,6 +927,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
         onFocusNeeded = { needed ->
             if (inputFocusRequested != needed) {
                 inputFocusRequested = needed
+                if (needed) autoCollapseJob?.cancel() else scheduleAutoCollapse()
                 updateWindowFlags(_islandState.value.isExpanded)
             }
         },

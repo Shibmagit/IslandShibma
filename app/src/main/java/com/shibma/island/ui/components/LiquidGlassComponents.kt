@@ -131,7 +131,7 @@ fun LiquidGlassShowcaseCard(
             },
         contentAlignment = Alignment.Center
     ) {
-        // Vibrant optical test backdrop (lines + aurora orbs show real Snell refraction unmistakably!)
+        // High-performance BitChord / Kyant0 7-band spectral backdrop refraction shader
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
@@ -139,6 +139,7 @@ fun LiquidGlassShowcaseCard(
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                         refractShader != null &&
                         palette.useOpticalLiquidGlass &&
+                        settings.glassOptions.enabled &&
                         boxSize.width > 0 && boxSize.height > 0
                     ) {
                         refractShader.setFloatUniform("uSize", boxSize.width.toFloat(), boxSize.height.toFloat())
@@ -146,8 +147,11 @@ fun LiquidGlassShowcaseCard(
                         refractShader.setFloatUniform("uLensHalfSize", pillW * 0.5f, pillH * 0.5f)
                         refractShader.setFloatUniform("uLensRadius", cornerPx)
                         refractShader.setFloatUniform("uRefraction", palette.refractionStrength)
-                        refractShader.setFloatUniform("uChroma", palette.chromaStrength)
-                        refractShader.setFloatUniform("uTime", timeSec)
+                        refractShader.setFloatUniform("uChroma", if (settings.glassOptions.prismDispersion) palette.chromaStrength else 0f)
+                        refractShader.setFloatUniform("uEnableDirectional", if (settings.glassOptions.directionalReflection) 1f else 0f)
+                        refractShader.setFloatUniform("uEnableAmbient", if (settings.glassOptions.ambientReflection) 1f else 0f)
+                        refractShader.setFloatUniform("uReflectionAngle", settings.glassOptions.reflectionAngleRad)
+                        refractShader.setFloatUniform("uReflectionFalloff", settings.glassOptions.reflectionFalloff)
                         renderEffect = RenderEffect.createRuntimeShaderEffect(refractShader, "uContent")
                             .asComposeRenderEffect()
                     } else {
@@ -227,7 +231,7 @@ fun LiquidGlassShowcaseCard(
                 .size(pillWidthDp, pillHeightDp)
                 .clip(RoundedCornerShape(cornerDp))
         ) {
-            if (palette.useOpticalLiquidGlass) {
+            if (palette.useOpticalLiquidGlass && settings.glassOptions.enabled) {
                 LiquidGlassSurfaceLayer(
                     modifier = Modifier.fillMaxSize(),
                     cornerRadiusDp = cornerDp,
@@ -236,7 +240,7 @@ fun LiquidGlassShowcaseCard(
                     isDark = palette.isDark,
                     glassOpacity = (palette.baseOpacity * 0.78f).coerceAtLeast(0.18f),
                     refractionStrength = palette.refractionStrength,
-                    chromaStrength = palette.chromaStrength,
+                    options = settings.glassOptions,
                     timeSeconds = timeSec
                 )
             } else {

@@ -11,6 +11,7 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
@@ -43,9 +44,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -103,9 +101,12 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -113,8 +114,11 @@ import com.shibma.island.core.IslandActivity
 import com.shibma.island.core.IslandMode
 import com.shibma.island.core.IslandSettings
 import com.shibma.island.core.IslandState
+import com.shibma.island.core.LyricDisplayMode
+import com.shibma.island.core.LyricPlacement
 import com.shibma.island.core.NotificationActionItem
 import com.shibma.island.core.SwipeGestureAction
+import com.shibma.island.lyrics.WordSyncHelper
 import com.shibma.island.ui.theme.IslandGlassPalette
 import com.shibma.island.ui.theme.glassPaletteFor
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -127,6 +131,7 @@ data class IslandCallbacks(
     val onDismiss: (String) -> Unit,
     val onCollapse: () -> Unit,
     val onCycleNext: () -> Unit,
+    val onUserInteraction: () -> Unit = {},
     val onCopyOtp: (String, Int) -> Unit,
     val onPlayPause: () -> Unit,
     val onSkipNext: () -> Unit,
@@ -156,6 +161,7 @@ fun IslandPillOverlay(
     cameraSafeTopDp: Float,
     fixedSurfaceActive: Boolean = false,
     isAboveStatusBar: Boolean = false,
+    isVisible: Boolean = true,
     progressMsFlow: StateFlow<Long> = FallbackProgressFlow,
     callbacks: IslandCallbacks
 ) {
@@ -167,11 +173,29 @@ fun IslandPillOverlay(
     val systemDark = isSystemInDarkTheme()
     val screenWidthDp = (context.resources.displayMetrics.widthPixels / LocalDensity.current.density).dp
 
-    // Always-current refs for gesture coroutine (prevents stale closures!)
     val latestActive by rememberUpdatedState(active)
     val latestExpanded by rememberUpdatedState(state.isExpanded)
     val latestSettings by rememberUpdatedState(settings)
     val latestCallbacks by rememberUpdatedState(callbacks)
+
+    // Smooth GPU enter/exit transition (bloom in from camera / tuck out smoothly before detach!)
+    val enterCurve = remember { CubicBezierEasing(0.16f, 1.0f, 0.3f, 1.0f) }
+    val exitCurve = remember { CubicBezierEasing(0.4f, 0.0f, 1.0f, 1.0f) }
+    val visibilityAlpha by animateFloatAsState(
+        targetValue = if (isVisible) 1f else 0f,
+        animationSpec = tween(durationMillis = if (isVisible) 210 else 185, easing = if (isVisible) enterCurve else exitCurve),
+        label = "vis_alpha"
+    )
+    val visibilityScale by animateFloatAsState(
+        targetValue = if (isVisible) 1f else 0.62f,
+        animationSpec = tween(durationMillis = if (isVisible) 230 else 190, easing = if (isVisible) enterCurve else exitCurve),
+        label = "vis_scale"
+    )
+    val visibilityOffsetY by animateFloatAsState(
+        targetValue = if (isVisible) 0f else -28f,
+        animationSpec = tween(durationMillis = if (isVisible) 230 else 190, easing = if (isVisible) enterCurve else exitCurve),
+        label = "vis_ty"
+    )
 
     val palette = remember(
         settings.themeStyle,
@@ -199,16 +223,13 @@ fun IslandPillOverlay(
     ) {
         if (active is IslandActivity.MediaAndLyrics && settings.showExpandedAlbumTint && !palette.isGlyphDotted) {
             Color(active.track.dominantColorArgb)
-        } else {
-            palette.accent
-        }
+        } else palette.accent
     }
 
     val isFullSplit = settings.islandMode == IslandMode.FULL_ISLAND && settings.splitAroundCamera
     val showLyrics = settings.lyricsEnabledForCurrentMode
     val expanded = state.isExpanded
 
-    // Explicit spring-driven width/height/corner morph (exact Islandify zero-jank technique!)
     val maxExpandedW = (screenWidthDp - 16.dp).coerceIn(288.dp, 400.dp)
     val topPaddingForCamera = if (settings.islandMode == IslandMode.FULL_ISLAND) {
         cameraSafeTopDp.coerceIn(28f, 52f).dp
@@ -228,7 +249,7 @@ fun IslandPillOverlay(
         (wings + cameraGapDp.dp).coerceIn(124.dp, maxExpandedW)
     } else {
         when (active) {
-            is IslandActivity.MediaAndLyrics -> 276.dp
+            is IslandActivity.MediaAndLyrics -> if (showLyrics && settings.lyricPlacement == LyricPlacement.INSIDE_PILL) 278.dp else 206.dp
             is IslandActivity.OtpAlert -> 230.dp
             is IslandActivity.ChargingBanner -> 212.dp
             is IslandActivity.BluetoothBanner -> 228.dp
@@ -240,12 +261,10 @@ fun IslandPillOverlay(
     val targetH: Dp = if (expanded) {
         val baseCard = when (active) {
             is IslandActivity.MediaAndLyrics -> {
-                val hasLyrics = showLyrics && !active.lyrics?.lines.isNullOrEmpty()
-                if (hasLyrics) 288.dp else 156.dp
+                if (showLyrics && !active.lyrics?.lines.isNullOrEmpty()) 288.dp else 156.dp
             }
             is IslandActivity.NotificationAlert -> {
-                val hasReply = active.actions.any { it.hasRemoteInput }
-                if (hasReply) 196.dp else 132.dp
+                if (active.actions.any { it.hasRemoteInput }) 196.dp else 132.dp
             }
             is IslandActivity.IncomingCall -> 132.dp
             is IslandActivity.OngoingCall -> 118.dp
@@ -259,32 +278,36 @@ fun IslandPillOverlay(
 
     val targetCorner: Dp = if (expanded) 28.dp else (targetH / 2f).coerceAtMost(settings.cutoutConfig.cornerRadiusDp.dp)
 
-    // Critically-damped silky easing (NO overshoot bouncing / shutter-door stutter!)
+    // Critically-damped monotonic easing — ZERO shutter-door overshoot!
     val expandCurve = remember { CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f) }
     val collapseCurve = remember { CubicBezierEasing(0.4f, 0.0f, 0.2f, 1.0f) }
     val morphSpec = tween<Dp>(
-        durationMillis = if (expanded) 230 else 185,
+        durationMillis = if (expanded) 220 else 175,
         easing = if (expanded) expandCurve else collapseCurve
     )
     val animW by animateDpAsState(targetW, morphSpec, label = "island_w")
     val animH by animateDpAsState(targetH, morphSpec, label = "island_h")
     val animCorner by animateDpAsState(targetCorner, morphSpec, label = "island_r")
 
-    // Live swipe-to-hide / swipe-toward-camera physics
     val swipeOffsetX = remember(active.id) { Animatable(0f) }
     val swipeOffsetY = remember(active.id) { Animatable(0f) }
     val swipeScale = remember(active.id) { Animatable(1f) }
     val swipeAlpha = remember(active.id) { Animatable(1f) }
 
-    // Gentle liquid glass optical shimmer clock + tap ripple
     var touchPos by remember { mutableStateOf(Offset.Zero) }
     val rippleStrength = remember { Animatable(0f) }
-    val shaderTime = if (palette.useOpticalLiquidGlass && !powerSaveMode) {
+    val animateShader = palette.useOpticalLiquidGlass &&
+        settings.glassOptions.enabled &&
+        settings.glassOptions.causticSweep &&
+        !settings.glassOptions.performanceMode &&
+        !powerSaveMode
+
+    val shaderTime = if (animateShader) {
         val inf = rememberInfiniteTransition(label = "glass_time")
         inf.animateFloat(0f, 62.8318f, infiniteRepeatable(tween(42_000, easing = LinearEasing), RepeatMode.Restart), label = "t").value
     } else 0f
 
-    // Pre-warm first frame invisible so first tap expands instantly at 120Hz (Islandify trick!)
+    // Pre-warm first frame invisible for zero first-tap hiccup
     var warmed by remember { mutableStateOf(false) }
     if (!warmed) {
         LaunchedEffect(Unit) {
@@ -300,12 +323,12 @@ fun IslandPillOverlay(
 
     val shape = RoundedCornerShape(animCorner)
 
-    // Unified single gesture detector: Tap, Swipe Up to hide, Swipe Left/Right toward pinhole to hide/cycle!
     val unifiedGesture = if (!settings.ghostTouchClickThrough) {
         Modifier.pointerInput(Unit) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = true)
                 touchPos = down.position
+                latestCallbacks.onUserInteraction()
                 val tracker = VelocityTracker()
                 tracker.addPosition(down.uptimeMillis, down.position)
                 val slop = viewConfiguration.touchSlop
@@ -358,34 +381,28 @@ fun IslandPillOverlay(
                     when {
                         isUpFlick && latestSettings.swipeToDismissEnabled -> {
                             if (latestExpanded) {
-                                scope.launch {
-                                    swipeOffsetX.snapTo(0f); swipeOffsetY.snapTo(0f); swipeScale.snapTo(1f)
-                                }
+                                scope.launch { swipeOffsetX.snapTo(0f); swipeOffsetY.snapTo(0f); swipeScale.snapTo(1f) }
                                 latestCallbacks.onCollapse()
                             } else {
-                                // Animate tucking upward straight into the camera punch-hole, then dismiss!
                                 scope.launch {
-                                    swipeOffsetY.animateTo(-60f, tween(130, easing = FastOutSlowInEasing))
-                                    swipeScale.animateTo(0.35f, tween(130))
+                                    swipeOffsetY.animateTo(-56f, tween(130, easing = FastOutSlowInEasing))
+                                    swipeScale.animateTo(0.38f, tween(130))
                                     swipeAlpha.animateTo(0f, tween(110))
                                     latestCallbacks.onDismiss(latestActive.id)
                                 }
                             }
                         }
                         isDownFlick && !latestExpanded -> {
-                            scope.launch {
-                                swipeOffsetX.snapTo(0f); swipeOffsetY.snapTo(0f); swipeScale.snapTo(1f)
-                            }
+                            scope.launch { swipeOffsetX.snapTo(0f); swipeOffsetY.snapTo(0f); swipeScale.snapTo(1f) }
                             latestCallbacks.onToggleExpand()
                         }
                         isSideFlick && latestSettings.swipeToDismissEnabled -> {
                             when (latestSettings.horizontalSwipeAction) {
                                 SwipeGestureAction.HIDE_TO_CAMERA -> {
-                                    // Smoothly pull straight into the center punch-hole and dismiss!
                                     val dirSign = if (dx > 0) 1f else -1f
                                     scope.launch {
-                                        swipeOffsetX.animateTo(dirSign * 90f, tween(130, easing = FastOutSlowInEasing))
-                                        swipeScale.animateTo(0.25f, tween(130))
+                                        swipeOffsetX.animateTo(dirSign * 84f, tween(130, easing = FastOutSlowInEasing))
+                                        swipeScale.animateTo(0.28f, tween(130))
                                         swipeAlpha.animateTo(0f, tween(110))
                                         latestCallbacks.onDismiss(latestActive.id)
                                     }
@@ -419,10 +436,10 @@ fun IslandPillOverlay(
                     if (latestActive is IslandActivity.OtpAlert && !latestExpanded) {
                         latestCallbacks.onCopyOtp((latestActive as IslandActivity.OtpAlert).code, (latestActive as IslandActivity.OtpAlert).autoClearSeconds)
                     } else {
-                        if (palette.useOpticalLiquidGlass && !powerSaveMode) {
+                        if (palette.useOpticalLiquidGlass && settings.glassOptions.enabled && settings.glassOptions.tapRipple && !powerSaveMode) {
                             scope.launch {
                                 rippleStrength.snapTo(1f)
-                                rippleStrength.animateTo(0f, tween(450, easing = FastOutSlowInEasing))
+                                rippleStrength.animateTo(0f, tween(420, easing = FastOutSlowInEasing))
                             }
                         }
                         latestCallbacks.onToggleExpand()
@@ -432,146 +449,262 @@ fun IslandPillOverlay(
         }
     } else Modifier
 
+    val effectiveOpacity = if (isAboveStatusBar && settings.islandMode == IslandMode.FULL_ISLAND && !expanded) {
+        palette.baseOpacity.coerceAtLeast(0.94f)
+    } else {
+        palette.baseOpacity.coerceAtLeast(if (expanded) 0.88f else 0.78f)
+    }
+
     Box(
         modifier = if (fixedSurfaceActive) Modifier.fillMaxSize() else Modifier,
         contentAlignment = Alignment.TopCenter
     ) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.graphicsLayer {
-            translationX = swipeOffsetX.value
-            translationY = swipeOffsetY.value
-            scaleX = swipeScale.value
-            scaleY = swipeScale.value
-            alpha = swipeAlpha.value
-        }
-    ) {
-        // Primary Dynamic Island capsule (splits cleanly around camera hole in Full Island Mode!)
-        Box(
-            modifier = Modifier
-                .width(animW)
-                .height(animH)
-                .clip(shape)
-                .then(unifiedGesture)
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.graphicsLayer {
+                translationX = swipeOffsetX.value
+                translationY = swipeOffsetY.value + visibilityOffsetY
+                scaleX = swipeScale.value * visibilityScale
+                scaleY = swipeScale.value * visibilityScale
+                alpha = (swipeAlpha.value * visibilityAlpha).coerceIn(0f, 1f)
+                transformOrigin = TransformOrigin(0.5f, 0f)
+            }
         ) {
-            // Theme background (100% consistent across collapsed & expanded states!)
-            if (palette.useOpticalLiquidGlass) {
-                LiquidGlassSurfaceLayer(
-                    modifier = Modifier.fillMaxSize(),
-                    cornerRadiusDp = animCorner,
-                    tintColor = if (settings.showExpandedAlbumTint && active is IslandActivity.MediaAndLyrics) {
-                        blendColor(palette.pillBackground, accentColor, if (palette.isDark) 0.18f else 0.12f)
-                    } else {
-                        palette.pillBackground
-                    },
-                    accentColor = accentColor,
-                    isDark = palette.isDark,
-                    glassOpacity = if (isAboveStatusBar && settings.islandMode == IslandMode.FULL_ISLAND && !expanded) {
-                        palette.baseOpacity.coerceAtLeast(0.94f)
-                    } else {
-                        palette.baseOpacity.coerceAtLeast(if (expanded) 0.86f else 0.76f)
-                    },
-                    refractionStrength = palette.refractionStrength,
-                    chromaStrength = palette.chromaStrength,
-                    timeSeconds = shaderTime,
-                    touchPos = touchPos,
-                    touchStrength = rippleStrength.value
-                )
-            } else {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(palette.pillBackground.copy(alpha = palette.baseOpacity))
-                        .border(
-                            width = palette.borderWidthDp.dp,
-                            color = if (active is IslandActivity.OtpAlert || active is IslandActivity.IncomingCall) {
-                                accentColor.copy(alpha = 0.8f)
-                            } else palette.pillBorder,
-                            shape = shape
-                        )
-                )
-            }
-
-            if (palette.bottomGlowAccent) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth(if (expanded) 0.58f else 0.44f)
-                        .height(2.dp)
-                        .clip(RoundedCornerShape(1.dp))
-                        .background(Brush.horizontalGradient(listOf(Color.Transparent, accentColor, Color.Transparent)))
-                )
-            }
-
-            // Keyed ONLY on (expanded, active::class) so ticking lyrics/timers NEVER re-trigger morphs!
-            AnimatedContent(
-                targetState = expanded to active::class,
-                contentAlignment = Alignment.TopCenter,
-                transitionSpec = {
-                    (fadeIn(tween(140)) + scaleIn(initialScale = 0.92f, transformOrigin = TransformOrigin(0.5f, 0f), animationSpec = tween(160))) togetherWith
-                        fadeOut(tween(70))
-                },
-                modifier = Modifier.fillMaxSize(),
-                label = "island_body"
-            ) { (isExp, _) ->
-                if (!isExp) {
-                    if (isFullSplit) {
-                        SplitCompactContent(active, palette, accentColor, cameraGapDp, powerSaveMode)
-                    } else {
-                        CompanionCompactContent(active, palette, accentColor, showLyrics, powerSaveMode)
-                    }
+            Box(
+                modifier = Modifier
+                    .width(animW)
+                    .height(animH)
+                    .clip(shape)
+                    .then(unifiedGesture)
+            ) {
+                if (palette.useOpticalLiquidGlass && settings.glassOptions.enabled) {
+                    LiquidGlassSurfaceLayer(
+                        modifier = Modifier.fillMaxSize(),
+                        cornerRadiusDp = animCorner,
+                        tintColor = if (settings.showExpandedAlbumTint && active is IslandActivity.MediaAndLyrics) {
+                            blendColor(palette.pillBackground, accentColor, if (palette.isDark) 0.18f else 0.12f)
+                        } else palette.pillBackground,
+                        accentColor = accentColor,
+                        isDark = palette.isDark,
+                        glassOpacity = effectiveOpacity,
+                        refractionStrength = palette.refractionStrength,
+                        options = settings.glassOptions,
+                        timeSeconds = shaderTime,
+                        touchPos = touchPos,
+                        touchStrength = rippleStrength.value
+                    )
                 } else {
-                    Column(
-                        modifier = Modifier
+                    Box(
+                        Modifier
                             .fillMaxSize()
-                            .padding(
-                                start = 16.dp,
-                                end = 16.dp,
-                                top = if (settings.islandMode == IslandMode.FULL_ISLAND) topPaddingForCamera else 14.dp,
-                                bottom = 12.dp
-                            ),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        ExpandedContent(active, palette, accentColor, showLyrics, progressMsFlow, callbacks)
-                    }
-                }
-            }
-        }
-
-        // Companion synced-lyric sub-pill directly BELOW the camera hole when in Full Island Mode!
-        if (!expanded && isFullSplit && showLyrics && settings.showLyricsUnderCamera && active is IslandActivity.MediaAndLyrics) {
-            val lyricLine = active.lyrics?.lines?.getOrNull(active.activeLineIndex)?.text
-            if (!lyricLine.isNullOrBlank()) {
-                Spacer(Modifier.height(4.dp))
-                Box(
-                    modifier = Modifier
-                        .widthIn(max = (screenWidthDp - 44.dp).coerceAtMost(310.dp))
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(palette.pillBackground.copy(alpha = if (palette.useOpticalLiquidGlass) 0.78f else palette.baseOpacity))
-                        .border(0.6.dp, palette.pillBorder, RoundedCornerShape(14.dp))
-                        .clickable { callbacks.onToggleExpand() }
-                        .padding(horizontal = 12.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = lyricLine,
-                        color = palette.pillText,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        fontFamily = if (palette.isGlyphDotted) FontFamily.Monospace else FontFamily.SansSerif,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                            .background(palette.pillBackground.copy(alpha = palette.baseOpacity.coerceAtLeast(if (isAboveStatusBar) 0.94f else 0.88f)))
+                            .border(
+                                width = palette.borderWidthDp.dp,
+                                color = if (active is IslandActivity.OtpAlert || active is IslandActivity.IncomingCall) {
+                                    accentColor.copy(alpha = 0.82f)
+                                } else palette.pillBorder,
+                                shape = shape
+                            )
                     )
                 }
+
+                if (palette.bottomGlowAccent) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth(if (expanded) 0.58f else 0.44f)
+                            .height(2.dp)
+                            .clip(RoundedCornerShape(1.dp))
+                            .background(Brush.horizontalGradient(listOf(Color.Transparent, accentColor, Color.Transparent)))
+                    )
+                }
+
+                AnimatedContent(
+                    targetState = expanded to active::class,
+                    contentAlignment = Alignment.TopCenter,
+                    transitionSpec = {
+                        (fadeIn(tween(130)) + scaleIn(initialScale = 0.94f, transformOrigin = TransformOrigin(0.5f, 0f), animationSpec = tween(150))) togetherWith
+                            fadeOut(tween(65))
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                    label = "island_body"
+                ) { (isExp, _) ->
+                    if (!isExp) {
+                        if (isFullSplit) {
+                            SplitCompactContent(active, palette, accentColor, cameraGapDp, powerSaveMode)
+                        } else {
+                            CompanionCompactContent(
+                                activity = active,
+                                palette = palette,
+                                accent = accentColor,
+                                showLyricsInline = showLyrics && settings.lyricPlacement == LyricPlacement.INSIDE_PILL,
+                                lyricDisplayMode = settings.lyricDisplayMode,
+                                lyricLeadOffsetMs = settings.lyricLeadOffsetMs,
+                                progressMsFlow = progressMsFlow,
+                                powerSaveMode = powerSaveMode
+                            )
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(
+                                    start = 16.dp,
+                                    end = 16.dp,
+                                    top = if (settings.islandMode == IslandMode.FULL_ISLAND) topPaddingForCamera else 14.dp,
+                                    bottom = 12.dp
+                                ),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ExpandedContent(active, palette, accentColor, showLyrics, settings.lyricDisplayMode, settings.lyricLeadOffsetMs, progressMsFlow, callbacks)
+                        }
+                    }
+                }
+            }
+
+            // Detached non-blocking floating lyric strip (supports Below Camera, Left Edge, Right Edge, Corner Ticker!)
+            if (!expanded && showLyrics && active is IslandActivity.MediaAndLyrics) {
+                val showDetached = when {
+                    isFullSplit && settings.showLyricsUnderCamera && settings.lyricPlacement != LyricPlacement.INSIDE_PILL -> true
+                    !isFullSplit && settings.lyricPlacement != LyricPlacement.INSIDE_PILL -> true
+                    else -> false
+                }
+                if (showDetached && active.lyrics != null && active.activeLineIndex >= 0) {
+                    val posMs by progressMsFlow.collectAsState()
+                    val chipAlign = when (settings.lyricPlacement) {
+                        LyricPlacement.LEFT_SIDE -> Alignment.Start
+                        LyricPlacement.RIGHT_SIDE, LyricPlacement.CORNER_TICKER -> Alignment.End
+                        else -> Alignment.CenterHorizontally
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Box(modifier = Modifier.align(chipAlign)) {
+                        FloatingLyricChip(
+                            media = active,
+                            posMs = posMs,
+                            displayMode = settings.lyricDisplayMode,
+                            leadOffsetMs = settings.lyricLeadOffsetMs,
+                            placement = settings.lyricPlacement,
+                            palette = palette,
+                            accent = accentColor,
+                            onClick = callbacks.onToggleExpand
+                        )
+                    }
+                }
             }
         }
-    }
     }
 }
 
-/**
- * Full Island Mode compact layout: splits leftWing | exact cameraGapDp | rightWing
- * so NOTHING is EVER hidden behind the physical camera punch-hole!
- */
+@Composable
+private fun FloatingLyricChip(
+    media: IslandActivity.MediaAndLyrics,
+    posMs: Long,
+    displayMode: LyricDisplayMode,
+    leadOffsetMs: Long,
+    placement: LyricPlacement,
+    palette: IslandGlassPalette,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    val lyrics = media.lyrics ?: return
+    val line = lyrics.lines.getOrNull(media.activeLineIndex) ?: return
+    val nextTs = lyrics.lines.getOrNull(media.activeLineIndex + 1)?.timestampMs
+    val combinedOffset = lyrics.offsetMs + media.lyricOffsetMs + leadOffsetMs
+    val fontFamily = if (palette.isGlyphDotted) FontFamily.Monospace else FontFamily.SansSerif
+    val maxW = if (placement == LyricPlacement.CORNER_TICKER || placement == LyricPlacement.LEFT_SIDE || placement == LyricPlacement.RIGHT_SIDE) {
+        196.dp
+    } else 308.dp
+
+    Box(
+        modifier = Modifier
+            .widthIn(max = maxW)
+            .clip(RoundedCornerShape(14.dp))
+            .background(palette.pillBackground.copy(alpha = if (palette.useOpticalLiquidGlass) 0.80f else palette.baseOpacity))
+            .border(0.6.dp, palette.pillBorder, RoundedCornerShape(14.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 11.dp, vertical = 4.dp)
+    ) {
+        WordSyncedText(
+            line = line,
+            nextLineTs = nextTs,
+            posMs = posMs,
+            combinedOffsetMs = combinedOffset,
+            displayMode = if (placement == LyricPlacement.CORNER_TICKER) LyricDisplayMode.SINGLE_WORD_PULSE else displayMode,
+            activeColor = palette.pillText,
+            dimColor = palette.pillSubtext.copy(alpha = 0.50f),
+            accentColor = accent,
+            fontFamily = fontFamily,
+            fontSizeSp = if (placement == LyricPlacement.CORNER_TICKER) 11f else 11.5f
+        )
+    }
+}
+
+@Composable
+private fun WordSyncedText(
+    line: com.shibma.island.core.LyricLine,
+    nextLineTs: Long?,
+    posMs: Long,
+    combinedOffsetMs: Long,
+    displayMode: LyricDisplayMode,
+    activeColor: Color,
+    dimColor: Color,
+    accentColor: Color,
+    fontFamily: FontFamily,
+    fontSizeSp: Float,
+    modifier: Modifier = Modifier
+) {
+    when (displayMode) {
+        LyricDisplayMode.LINE_BY_LINE -> {
+            Text(
+                text = line.text,
+                color = activeColor,
+                fontSize = fontSizeSp.sp,
+                fontWeight = FontWeight.Medium,
+                fontFamily = fontFamily,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = modifier
+            )
+        }
+        LyricDisplayMode.SINGLE_WORD_PULSE -> {
+            val slice = WordSyncHelper.resolveActiveWord(line, nextLineTs, posMs, combinedOffsetMs)
+            val snippet = WordSyncHelper.shortWindow(slice, maxWords = 3)
+            Text(
+                text = snippet.ifBlank { line.text },
+                color = accentColor,
+                fontSize = fontSizeSp.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = fontFamily,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = modifier
+            )
+        }
+        LyricDisplayMode.WORD_BY_WORD -> {
+            val slice = WordSyncHelper.resolveActiveWord(line, nextLineTs, posMs, combinedOffsetMs)
+            val annotated = buildAnnotatedString {
+                slice.words.forEachIndexed { idx, word ->
+                    val style = when {
+                        idx < slice.activeWordIndex -> SpanStyle(color = activeColor, fontWeight = FontWeight.Medium)
+                        idx == slice.activeWordIndex -> SpanStyle(color = accentColor, fontWeight = FontWeight.Bold)
+                        else -> SpanStyle(color = dimColor, fontWeight = FontWeight.Normal)
+                    }
+                    withStyle(style) { append(word) }
+                    if (idx < slice.words.lastIndex) append(" ")
+                }
+            }
+            Text(
+                text = annotated,
+                fontSize = fontSizeSp.sp,
+                fontFamily = fontFamily,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = modifier
+            )
+        }
+    }
+}
+
 @Composable
 private fun SplitCompactContent(
     activity: IslandActivity,
@@ -581,87 +714,55 @@ private fun SplitCompactContent(
     powerSaveMode: Boolean
 ) {
     val fontFamily = if (palette.isGlyphDotted) FontFamily.Monospace else FontFamily.SansSerif
-
     Row(
         modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        // Left wing (strictly LEFT of punch-hole)
         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             when (activity) {
                 is IslandActivity.MediaAndLyrics -> MiniAlbumArt(activity.track.albumArt, accent, sizeDp = 22)
-                is IslandActivity.IncomingCall, is IslandActivity.OngoingCall ->
-                    Icon(Icons.Rounded.Call, null, tint = Color(0xFF34D399), modifier = Modifier.size(16.dp))
-                is IslandActivity.OtpAlert ->
-                    Icon(Icons.Rounded.ContentCopy, null, tint = accent, modifier = Modifier.size(15.dp))
-                is IslandActivity.NotificationAlert ->
-                    Icon(Icons.Rounded.Notifications, null, tint = accent, modifier = Modifier.size(15.dp))
-                is IslandActivity.TimerProgress ->
-                    Icon(Icons.Rounded.Timer, null, tint = accent, modifier = Modifier.size(15.dp))
-                is IslandActivity.ChargingBanner ->
-                    Icon(
-                        if (activity.isLowBatteryWarning) Icons.Rounded.BatteryAlert else Icons.Rounded.BatteryChargingFull,
-                        null,
-                        tint = if (activity.isLowBatteryWarning) Color(0xFFFB7185) else Color(0xFF34D399),
-                        modifier = Modifier.size(16.dp)
-                    )
-                is IslandActivity.BluetoothBanner ->
-                    Icon(Icons.Rounded.BluetoothAudio, null, tint = accent, modifier = Modifier.size(16.dp))
+                is IslandActivity.IncomingCall, is IslandActivity.OngoingCall -> Icon(Icons.Rounded.Call, null, tint = Color(0xFF34D399), modifier = Modifier.size(16.dp))
+                is IslandActivity.OtpAlert -> Icon(Icons.Rounded.ContentCopy, null, tint = accent, modifier = Modifier.size(15.dp))
+                is IslandActivity.NotificationAlert -> Icon(Icons.Rounded.Notifications, null, tint = accent, modifier = Modifier.size(15.dp))
+                is IslandActivity.TimerProgress -> Icon(Icons.Rounded.Timer, null, tint = accent, modifier = Modifier.size(15.dp))
+                is IslandActivity.ChargingBanner -> Icon(if (activity.isLowBatteryWarning) Icons.Rounded.BatteryAlert else Icons.Rounded.BatteryChargingFull, null, tint = if (activity.isLowBatteryWarning) Color(0xFFFB7185) else Color(0xFF34D399), modifier = Modifier.size(16.dp))
+                is IslandActivity.BluetoothBanner -> Icon(Icons.Rounded.BluetoothAudio, null, tint = accent, modifier = Modifier.size(16.dp))
                 IslandActivity.Idle -> Unit
             }
         }
-
-        // Physical camera punch-hole safe gap (nothing draws here!)
         Spacer(Modifier.width(cameraGapDp.dp))
-
-        // Right wing (strictly RIGHT of punch-hole)
         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
             when (activity) {
                 is IslandActivity.MediaAndLyrics -> {
                     if (palette.isGlyphDotted) GlyphDotIndicator(activity.track.isPlaying && !powerSaveMode, accent)
                     else SoundWaveIndicator(activity.track.isPlaying && !powerSaveMode, accent)
                 }
-                is IslandActivity.IncomingCall ->
-                    Text("Call", color = Color(0xFF34D399), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                is IslandActivity.OngoingCall ->
-                    Box(Modifier.size(7.dp).clip(CircleShape).background(Color(0xFF34D399)))
-                is IslandActivity.OtpAlert ->
-                    Text(activity.code.takeLast(4), color = palette.pillText, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
-                is IslandActivity.NotificationAlert ->
-                    Box(Modifier.size(7.dp).clip(CircleShape).background(accent))
-                is IslandActivity.TimerProgress ->
-                    Text(
-                        activity.remainingText.ifBlank { "${(activity.progress.coerceAtLeast(0f) * 100).toInt()}%" }.take(5),
-                        color = accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, fontFamily = fontFamily, maxLines = 1
-                    )
-                is IslandActivity.ChargingBanner ->
-                    Text(
-                        "${activity.batteryPercent}%",
-                        color = if (activity.isLowBatteryWarning) Color(0xFFFB7185) else Color(0xFF34D399),
-                        fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1
-                    )
-                is IslandActivity.BluetoothBanner ->
-                    Text(activity.batteryPercent?.let { "$it%" } ?: "BT", color = accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                is IslandActivity.IncomingCall -> Text("Call", color = Color(0xFF34D399), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                is IslandActivity.OngoingCall -> Box(Modifier.size(7.dp).clip(CircleShape).background(Color(0xFF34D399)))
+                is IslandActivity.OtpAlert -> Text(activity.code.takeLast(4), color = palette.pillText, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                is IslandActivity.NotificationAlert -> Box(Modifier.size(7.dp).clip(CircleShape).background(accent))
+                is IslandActivity.TimerProgress -> Text(activity.remainingText.ifBlank { "${(activity.progress.coerceAtLeast(0f) * 100).toInt()}%" }.take(5), color = accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, fontFamily = fontFamily, maxLines = 1)
+                is IslandActivity.ChargingBanner -> Text("${activity.batteryPercent}%", color = if (activity.isLowBatteryWarning) Color(0xFFFB7185) else Color(0xFF34D399), fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                is IslandActivity.BluetoothBanner -> Text(activity.batteryPercent?.let { "$it%" } ?: "BT", color = accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
                 IslandActivity.Idle -> Unit
             }
         }
     }
 }
 
-/**
- * Companion Mode compact layout: full pill cleanly below the native OS island with full readable text!
- */
 @Composable
 private fun CompanionCompactContent(
     activity: IslandActivity,
     palette: IslandGlassPalette,
     accent: Color,
-    showLyrics: Boolean,
+    showLyricsInline: Boolean,
+    lyricDisplayMode: LyricDisplayMode,
+    lyricLeadOffsetMs: Long,
+    progressMsFlow: StateFlow<Long>,
     powerSaveMode: Boolean
 ) {
     val fontFamily = if (palette.isGlyphDotted) FontFamily.Monospace else FontFamily.SansSerif
-
     Row(
         modifier = Modifier.fillMaxSize().padding(horizontal = palette.compactHorizontalPaddingDp.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -670,17 +771,26 @@ private fun CompanionCompactContent(
         when (activity) {
             is IslandActivity.MediaAndLyrics -> {
                 MiniAlbumArt(activity.track.albumArt, accent, sizeDp = 22)
-                val lyricLine = if (showLyrics) activity.lyrics?.lines?.getOrNull(activity.activeLineIndex)?.text else null
-                Text(
-                    text = lyricLine ?: activity.track.title,
-                    color = palette.pillText,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    fontFamily = fontFamily,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
+                val line = if (showLyricsInline) activity.lyrics?.lines?.getOrNull(activity.activeLineIndex) else null
+                if (line != null && activity.lyrics != null) {
+                    val posMs by progressMsFlow.collectAsState()
+                    val nextTs = activity.lyrics.lines.getOrNull(activity.activeLineIndex + 1)?.timestampMs
+                    WordSyncedText(
+                        line = line,
+                        nextLineTs = nextTs,
+                        posMs = posMs,
+                        combinedOffsetMs = activity.lyrics.offsetMs + activity.lyricOffsetMs + lyricLeadOffsetMs,
+                        displayMode = lyricDisplayMode,
+                        activeColor = palette.pillText,
+                        dimColor = palette.pillSubtext.copy(alpha = 0.52f),
+                        accentColor = accent,
+                        fontFamily = fontFamily,
+                        fontSizeSp = 12.2f,
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    Text(activity.track.title, color = palette.pillText, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, fontFamily = fontFamily, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                }
                 if (palette.isGlyphDotted) GlyphDotIndicator(activity.track.isPlaying && !powerSaveMode, accent)
                 else SoundWaveIndicator(activity.track.isPlaying && !powerSaveMode, accent)
             }
@@ -697,13 +807,7 @@ private fun CompanionCompactContent(
             is IslandActivity.OtpAlert -> {
                 Icon(Icons.Rounded.ContentCopy, null, tint = accent, modifier = Modifier.size(15.dp))
                 Text(activity.code, color = palette.pillText, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, letterSpacing = 1.5.sp, modifier = Modifier.weight(1f))
-                Text(
-                    "Tap to copy",
-                    color = if (palette.isDark) Color(0xFF041410) else Color.White,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(accent).padding(horizontal = 8.dp, vertical = 2.dp)
-                )
+                Text("Tap to copy", color = if (palette.isDark) Color(0xFF041410) else Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(accent).padding(horizontal = 8.dp, vertical = 2.dp))
             }
             is IslandActivity.NotificationAlert -> {
                 Icon(Icons.Rounded.Notifications, null, tint = accent, modifier = Modifier.size(15.dp))
@@ -734,11 +838,13 @@ private fun ExpandedContent(
     palette: IslandGlassPalette,
     accent: Color,
     showLyrics: Boolean,
+    lyricDisplayMode: LyricDisplayMode,
+    lyricLeadOffsetMs: Long,
     progressMsFlow: StateFlow<Long>,
     callbacks: IslandCallbacks
 ) {
     when (activity) {
-        is IslandActivity.MediaAndLyrics -> ExpandedMediaLyricsCard(activity, palette, accent, showLyrics, progressMsFlow, callbacks)
+        is IslandActivity.MediaAndLyrics -> ExpandedMediaLyricsCard(activity, palette, accent, showLyrics, lyricDisplayMode, lyricLeadOffsetMs, progressMsFlow, callbacks)
         is IslandActivity.IncomingCall -> ExpandedIncomingCallCard(activity, palette, callbacks)
         is IslandActivity.OngoingCall -> ExpandedOngoingCallCard(activity, palette, callbacks)
         is IslandActivity.OtpAlert -> ExpandedOtpCard(activity, palette, accent, callbacks)
@@ -756,6 +862,8 @@ private fun ExpandedMediaLyricsCard(
     palette: IslandGlassPalette,
     accent: Color,
     showLyrics: Boolean,
+    lyricDisplayMode: LyricDisplayMode,
+    lyricLeadOffsetMs: Long,
     progressMsFlow: StateFlow<Long>,
     callbacks: IslandCallbacks
 ) {
@@ -769,22 +877,16 @@ private fun ExpandedMediaLyricsCard(
             Text(track.title, color = palette.pillText, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = fontFamily, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(track.artist.ifBlank { track.album }, color = palette.pillSubtext, fontSize = 11.5.sp, fontFamily = fontFamily, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        // 1-tap Lyrics ON/OFF button right inside the island card!
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(10.dp))
                 .background(if (showLyrics) accent.copy(alpha = 0.22f) else palette.pillSubtext.copy(alpha = 0.14f))
                 .border(0.6.dp, if (showLyrics) accent.copy(alpha = 0.65f) else palette.pillBorder.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
-                .clickable { callbacks.onToggleLyricsForCurrentMode() }
+                .clickable { callbacks.onUserInteraction(); callbacks.onToggleLyricsForCurrentMode() }
                 .padding(horizontal = 7.dp, vertical = 4.dp),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                Icons.Rounded.Lyrics,
-                contentDescription = if (showLyrics) "Disable lyrics" else "Enable lyrics",
-                tint = if (showLyrics) accent else palette.pillSubtext.copy(alpha = 0.55f),
-                modifier = Modifier.size(15.dp)
-            )
+            Icon(Icons.Rounded.Lyrics, if (showLyrics) "Disable lyrics" else "Enable lyrics", tint = if (showLyrics) accent else palette.pillSubtext.copy(alpha = 0.55f), modifier = Modifier.size(15.dp))
         }
         SoundWaveIndicator(isPlaying = track.isPlaying, color = accent)
         IconButton(onClick = callbacks.onCollapse, modifier = Modifier.size(28.dp)) {
@@ -792,13 +894,12 @@ private fun ExpandedMediaLyricsCard(
         }
     }
 
-    // Lightweight 4-line lyric window (NO LazyColumn SubcomposeLayout stalls during background expand!)
     if (lyrics != null && lyrics.lines.isNotEmpty()) {
         val activeIdx = media.activeLineIndex.coerceAtLeast(0).coerceAtMost(lyrics.lines.lastIndex)
         val startIdx = (activeIdx - 1).coerceAtLeast(0)
         val endIdx = (startIdx + 3).coerceAtMost(lyrics.lines.lastIndex)
         val windowStart = (endIdx - 3).coerceAtLeast(0)
-        val visibleRange = windowStart..endIdx
+        val currentPosMs by progressMsFlow.collectAsState()
 
         Column(
             modifier = Modifier
@@ -810,7 +911,7 @@ private fun ExpandedMediaLyricsCard(
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
         ) {
-            for (idx in visibleRange) {
+            for (idx in windowStart..endIdx) {
                 val line = lyrics.lines[idx]
                 val isActive = idx == media.activeLineIndex
                 Box(
@@ -818,37 +919,45 @@ private fun ExpandedMediaLyricsCard(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(8.dp))
                         .background(if (isActive) palette.activeLyricHighlightBg else Color.Transparent)
-                        .clickable(
-                            enabled = lyrics.isSynced,
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) {
+                        .clickable(enabled = lyrics.isSynced, interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                            callbacks.onUserInteraction()
                             callbacks.onSeekTo((line.timestampMs - lyrics.offsetMs - media.lyricOffsetMs).coerceAtLeast(0L))
                         }
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
-                    Text(
-                        text = line.text,
-                        color = if (isActive) palette.pillText else palette.pillSubtext.copy(alpha = 0.56f),
-                        fontSize = if (isActive) 13.sp else 11.5.sp,
-                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
-                        fontFamily = fontFamily,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    if (isActive && lyricDisplayMode != LyricDisplayMode.LINE_BY_LINE) {
+                        WordSyncedText(
+                            line = line,
+                            nextLineTs = lyrics.lines.getOrNull(idx + 1)?.timestampMs,
+                            posMs = currentPosMs,
+                            combinedOffsetMs = lyrics.offsetMs + media.lyricOffsetMs + lyricLeadOffsetMs,
+                            displayMode = LyricDisplayMode.WORD_BY_WORD,
+                            activeColor = palette.pillText,
+                            dimColor = palette.pillSubtext.copy(alpha = 0.55f),
+                            accentColor = accent,
+                            fontFamily = fontFamily,
+                            fontSizeSp = 13f
+                        )
+                    } else {
+                        Text(
+                            text = line.text,
+                            color = if (isActive) palette.pillText else palette.pillSubtext.copy(alpha = 0.56f),
+                            fontSize = if (isActive) 13.sp else 11.5.sp,
+                            fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                            fontFamily = fontFamily,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
 
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("${lyrics.source} · Offset ${"%.1f".format(media.lyricOffsetMs / 1000.0)}s", color = palette.pillSubtext, fontSize = 10.sp)
+            Text("${lyrics.source} · Offset ${"%.1f".format((media.lyricOffsetMs + lyricLeadOffsetMs) / 1000.0)}s", color = palette.pillSubtext, fontSize = 10.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                TextButton(onClick = { callbacks.onAdjustLyricOffset(track.trackKey, -500L) }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp), modifier = Modifier.height(22.dp)) {
-                    Text("-0.5s", color = accent, fontSize = 10.5.sp)
-                }
-                TextButton(onClick = { callbacks.onAdjustLyricOffset(track.trackKey, 500L) }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp), modifier = Modifier.height(22.dp)) {
-                    Text("+0.5s", color = accent, fontSize = 10.5.sp)
-                }
+                TextButton(onClick = { callbacks.onUserInteraction(); callbacks.onAdjustLyricOffset(track.trackKey, -500L) }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp), modifier = Modifier.height(22.dp)) { Text("-0.5s", color = accent, fontSize = 10.5.sp) }
+                TextButton(onClick = { callbacks.onUserInteraction(); callbacks.onAdjustLyricOffset(track.trackKey, 500L) }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp), modifier = Modifier.height(22.dp)) { Text("+0.5s", color = accent, fontSize = 10.5.sp) }
             }
         }
     } else if (showLyrics && media.lyricsStatus.isNotBlank()) {
@@ -861,12 +970,7 @@ private fun ExpandedMediaLyricsCard(
         val effectivePos = (if (currentPosMs in 0L..track.durationMs) currentPosMs else fallbackPos).coerceIn(0L, track.durationMs)
         val progress = (effectivePos.toFloat() / track.durationMs).coerceIn(0f, 1f)
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
-                color = accent,
-                trackColor = palette.pillSubtext.copy(alpha = 0.24f)
-            )
+            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)), color = accent, trackColor = palette.pillSubtext.copy(alpha = 0.24f))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(formatMs(effectivePos), color = palette.pillSubtext, fontSize = 9.5.sp)
                 Text(formatMs(track.durationMs), color = palette.pillSubtext, fontSize = 9.5.sp)
@@ -875,18 +979,11 @@ private fun ExpandedMediaLyricsCard(
     }
 
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = callbacks.onSkipPrev, modifier = Modifier.size(36.dp)) {
-            Icon(Icons.Rounded.SkipPrevious, "Previous", tint = palette.pillText, modifier = Modifier.size(24.dp))
-        }
-        IconButton(
-            onClick = callbacks.onPlayPause,
-            modifier = Modifier.size(42.dp).clip(CircleShape).background(accent.copy(alpha = if (palette.isDark) 0.26f else 0.18f))
-        ) {
+        IconButton(onClick = { callbacks.onUserInteraction(); callbacks.onSkipPrev() }, modifier = Modifier.size(36.dp)) { Icon(Icons.Rounded.SkipPrevious, "Previous", tint = palette.pillText, modifier = Modifier.size(24.dp)) }
+        IconButton(onClick = { callbacks.onUserInteraction(); callbacks.onPlayPause() }, modifier = Modifier.size(42.dp).clip(CircleShape).background(accent.copy(alpha = if (palette.isDark) 0.26f else 0.18f))) {
             Icon(if (track.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play/Pause", tint = palette.pillText, modifier = Modifier.size(26.dp))
         }
-        IconButton(onClick = callbacks.onSkipNext, modifier = Modifier.size(36.dp)) {
-            Icon(Icons.Rounded.SkipNext, "Next", tint = palette.pillText, modifier = Modifier.size(24.dp))
-        }
+        IconButton(onClick = { callbacks.onUserInteraction(); callbacks.onSkipNext() }, modifier = Modifier.size(36.dp)) { Icon(Icons.Rounded.SkipNext, "Next", tint = palette.pillText, modifier = Modifier.size(24.dp)) }
     }
 }
 
@@ -924,8 +1021,7 @@ private fun ExpandedOtpCard(otp: IslandActivity.OtpAlert, palette: IslandGlassPa
             Text(otp.code, color = palette.pillText, fontSize = 24.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, letterSpacing = 3.sp)
         }
         Button(onClick = { callbacks.onCopyOtp(otp.code, otp.autoClearSeconds) }, colors = ButtonDefaults.buttonColors(containerColor = accent), shape = RoundedCornerShape(14.dp)) {
-            Icon(Icons.Rounded.ContentCopy, null, tint = if (palette.isDark) Color(0xFF041410) else Color.White, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
+            Icon(Icons.Rounded.ContentCopy, null, tint = if (palette.isDark) Color(0xFF041410) else Color.White, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(6.dp))
             Text("Copy", color = if (palette.isDark) Color(0xFF041410) else Color.White, fontWeight = FontWeight.Bold)
         }
     }
@@ -946,21 +1042,12 @@ private fun ExpandedNotificationCard(notif: IslandActivity.NotificationAlert, pa
             Text(notif.title, color = palette.pillText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(notif.text, color = palette.pillSubtext, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        IconButton(onClick = { callbacks.onDismiss(notif.id) }, modifier = Modifier.size(28.dp)) {
-            Icon(Icons.Rounded.Close, "Dismiss", tint = palette.pillSubtext, modifier = Modifier.size(18.dp))
-        }
+        IconButton(onClick = { callbacks.onDismiss(notif.id) }, modifier = Modifier.size(28.dp)) { Icon(Icons.Rounded.Close, "Dismiss", tint = palette.pillSubtext, modifier = Modifier.size(18.dp)) }
     }
     if (replyAction != null) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedTextField(
-                value = replyText, onValueChange = { replyText = it }, placeholder = { Text("Quick reply…", fontSize = 12.sp) },
-                singleLine = true, shape = RoundedCornerShape(14.dp),
-                colors = OutlinedTextFieldDefaults.colors(focusedTextColor = palette.pillText, unfocusedTextColor = palette.pillText, focusedBorderColor = accent, unfocusedBorderColor = palette.pillBorder),
-                modifier = Modifier.weight(1f)
-            )
-            IconButton(onClick = { if (replyText.isNotBlank()) { callbacks.onInlineReply(replyAction, replyText.trim()); replyText = "" } }) {
-                Icon(Icons.AutoMirrored.Rounded.Send, "Send", tint = accent)
-            }
+            OutlinedTextField(value = replyText, onValueChange = { replyText = it; callbacks.onUserInteraction() }, placeholder = { Text("Quick reply…", fontSize = 12.sp) }, singleLine = true, shape = RoundedCornerShape(14.dp), colors = OutlinedTextFieldDefaults.colors(focusedTextColor = palette.pillText, unfocusedTextColor = palette.pillText, focusedBorderColor = accent, unfocusedBorderColor = palette.pillBorder), modifier = Modifier.weight(1f))
+            IconButton(onClick = { if (replyText.isNotBlank()) { callbacks.onInlineReply(replyAction, replyText.trim()); replyText = "" } }) { Icon(Icons.AutoMirrored.Rounded.Send, "Send", tint = accent) }
         }
     }
 }
@@ -969,27 +1056,18 @@ private fun ExpandedNotificationCard(notif: IslandActivity.NotificationAlert, pa
 private fun ExpandedTimerCard(timer: IslandActivity.TimerProgress, palette: IslandGlassPalette, accent: Color, callbacks: IslandCallbacks) {
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Rounded.Timer, null, tint = accent); Spacer(Modifier.width(8.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(timer.title, color = palette.pillText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            Text(timer.remainingText.ifBlank { timer.subtitle }, color = palette.pillSubtext, fontSize = 12.sp)
-        }
+        Column(modifier = Modifier.weight(1f)) { Text(timer.title, color = palette.pillText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold); Text(timer.remainingText.ifBlank { timer.subtitle }, color = palette.pillSubtext, fontSize = 12.sp) }
         IconButton(onClick = { callbacks.onDismiss(timer.id) }, modifier = Modifier.size(28.dp)) { Icon(Icons.Rounded.Close, "Dismiss", tint = palette.pillSubtext, modifier = Modifier.size(18.dp)) }
     }
-    if (timer.progress >= 0f) {
-        LinearProgressIndicator(progress = { timer.progress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)), color = accent, trackColor = palette.pillSubtext.copy(alpha = 0.24f))
-    }
+    if (timer.progress >= 0f) LinearProgressIndicator(progress = { timer.progress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)), color = accent, trackColor = palette.pillSubtext.copy(alpha = 0.24f))
 }
 
 @Composable
 private fun ExpandedChargingCard(banner: IslandActivity.ChargingBanner, palette: IslandGlassPalette, callbacks: IslandCallbacks) {
     val tint = if (banner.isLowBatteryWarning) Color(0xFFFB7185) else Color(0xFF34D399)
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Icon(if (banner.isLowBatteryWarning) Icons.Rounded.BatteryAlert else Icons.Rounded.BatteryChargingFull, null, tint = tint, modifier = Modifier.size(28.dp))
-        Spacer(Modifier.width(10.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text("${banner.batteryPercent}% · ${banner.wattageText}", color = palette.pillText, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            Text(banner.speedLabel, color = palette.pillSubtext, fontSize = 12.sp)
-        }
+        Icon(if (banner.isLowBatteryWarning) Icons.Rounded.BatteryAlert else Icons.Rounded.BatteryChargingFull, null, tint = tint, modifier = Modifier.size(28.dp)); Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) { Text("${banner.batteryPercent}% · ${banner.wattageText}", color = palette.pillText, fontSize = 15.sp, fontWeight = FontWeight.Bold); Text(banner.speedLabel, color = palette.pillSubtext, fontSize = 12.sp) }
         IconButton(onClick = { callbacks.onDismiss(banner.id) }, modifier = Modifier.size(28.dp)) { Icon(Icons.Rounded.Close, "Dismiss", tint = palette.pillSubtext, modifier = Modifier.size(18.dp)) }
     }
 }
@@ -997,12 +1075,8 @@ private fun ExpandedChargingCard(banner: IslandActivity.ChargingBanner, palette:
 @Composable
 private fun ExpandedBluetoothCard(banner: IslandActivity.BluetoothBanner, palette: IslandGlassPalette, callbacks: IslandCallbacks) {
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Rounded.BluetoothAudio, null, tint = Color(0xFF38BDF8), modifier = Modifier.size(28.dp))
-        Spacer(Modifier.width(10.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(banner.deviceName, color = palette.pillText, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            Text(banner.batteryPercent?.let { "Connected · Battery $it%" } ?: "Connected", color = palette.pillSubtext, fontSize = 12.sp)
-        }
+        Icon(Icons.Rounded.BluetoothAudio, null, tint = Color(0xFF38BDF8), modifier = Modifier.size(28.dp)); Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) { Text(banner.deviceName, color = palette.pillText, fontSize = 15.sp, fontWeight = FontWeight.Bold); Text(banner.batteryPercent?.let { "Connected · Battery $it%" } ?: "Connected", color = palette.pillSubtext, fontSize = 12.sp) }
         IconButton(onClick = { callbacks.onDismiss(banner.id) }, modifier = Modifier.size(28.dp)) { Icon(Icons.Rounded.Close, "Dismiss", tint = palette.pillSubtext, modifier = Modifier.size(18.dp)) }
     }
 }
@@ -1010,12 +1084,9 @@ private fun ExpandedBluetoothCard(banner: IslandActivity.BluetoothBanner, palett
 @Composable
 private fun MiniAlbumArt(bitmap: Bitmap?, accent: Color, sizeDp: Int = 22, cornerDp: Int = 100) {
     val shape = RoundedCornerShape(cornerDp.dp)
-    if (bitmap != null) {
-        Image(bitmap = bitmap.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(sizeDp.dp).clip(shape))
-    } else {
-        Box(modifier = Modifier.size(sizeDp.dp).clip(shape).background(accent.copy(alpha = 0.24f)), contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.GraphicEq, null, tint = accent, modifier = Modifier.size((sizeDp * 0.6f).dp))
-        }
+    if (bitmap != null) Image(bitmap = bitmap.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(sizeDp.dp).clip(shape))
+    else Box(modifier = Modifier.size(sizeDp.dp).clip(shape).background(accent.copy(alpha = 0.24f)), contentAlignment = Alignment.Center) {
+        Icon(Icons.Rounded.GraphicEq, null, tint = accent, modifier = Modifier.size((sizeDp * 0.6f).dp))
     }
 }
 
@@ -1023,9 +1094,7 @@ private fun MiniAlbumArt(bitmap: Bitmap?, accent: Color, sizeDp: Int = 22, corne
 private fun GlyphDotIndicator(isPlaying: Boolean, color: Color) {
     Canvas(modifier = Modifier.size(width = 18.dp, height = 10.dp)) {
         val dotR = 2.dp.toPx()
-        for (i in 0 until 3) {
-            drawCircle(color = if (isPlaying && i == 1) color else Color.White.copy(alpha = if (isPlaying) 0.9f else 0.45f), radius = dotR, center = Offset((i * 6.5f + 2f).dp.toPx(), size.height / 2f))
-        }
+        for (i in 0 until 3) drawCircle(color = if (isPlaying && i == 1) color else Color.White.copy(alpha = if (isPlaying) 0.9f else 0.45f), radius = dotR, center = Offset((i * 6.5f + 2f).dp.toPx(), size.height / 2f))
     }
 }
 

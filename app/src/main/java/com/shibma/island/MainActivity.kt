@@ -63,17 +63,18 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val settings by prefs.settingsFlow.collectAsState(initial = IslandSettings())
-            var previewTheme by remember { mutableStateOf<ThemeStyle?>(null) }
             val scope = rememberCoroutineScope()
 
-            val effectiveTheme = if (!settings.onboardingCompleted && previewTheme != null) {
-                previewTheme!!
-            } else settings.themeStyle
+            // Opt into 120Hz / highest supported display refresh rate when enabled
+            androidx.compose.runtime.LaunchedEffect(settings.highRefresh120Hz) {
+                applyPreferredRefreshRate(settings.highRefresh120Hz)
+            }
 
-            ShibmaIslandTheme(themeStyle = effectiveTheme) {
+            // App theme is strictly separated from Island theme!
+            ShibmaIslandTheme(appThemeStyle = settings.appThemeStyle) {
                 if (!settings.onboardingCompleted) {
                     OnboardingScreen(
-                        onThemePreview = { previewTheme = it },
+                        onThemePreview = { /* Island preview does not alter app UI theme */ },
                         onFinish = { mode, preset, theme ->
                             scope.launch {
                                 prefs.completeOnboarding(mode, preset, theme)
@@ -136,6 +137,21 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         window.decorView.post { syncCutoutFromActivity() }
+    }
+
+    private fun applyPreferredRefreshRate(highRefresh: Boolean) {
+        if (!highRefresh) return
+        runCatching {
+            val disp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display else @Suppress("DEPRECATION") windowManager.defaultDisplay
+            val bestMode = disp?.supportedModes?.maxByOrNull { it.refreshRate } ?: return
+            if (bestMode.refreshRate >= 90f) {
+                val attrs = window.attributes
+                if (attrs.preferredDisplayModeId != bestMode.modeId) {
+                    attrs.preferredDisplayModeId = bestMode.modeId
+                    window.attributes = attrs
+                }
+            }
+        }
     }
 
     private fun syncCutoutFromActivity(forceToast: Boolean = false) {

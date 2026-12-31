@@ -30,6 +30,7 @@ class IslandPreferences(private val context: Context) {
         val SERVICE_ENABLED = booleanPreferencesKey("service_enabled")
         val ISLAND_MODE = stringPreferencesKey("island_mode")
         val START_PRESET = stringPreferencesKey("start_preset")
+        val APP_THEME_STYLE = stringPreferencesKey("app_theme_style")
         val THEME_STYLE = stringPreferencesKey("theme_style")
         val OFFLINE_ONLY = booleanPreferencesKey("offline_only")
         val LYRICS_FALLBACK = booleanPreferencesKey("lyrics_fallback")
@@ -58,9 +59,25 @@ class IslandPreferences(private val context: Context) {
         val LYRICS_UNDER_CAMERA = booleanPreferencesKey("lyrics_under_camera")
         val LYRICS_IN_COMPANION = booleanPreferencesKey("lyrics_in_companion")
         val LYRICS_IN_FULL = booleanPreferencesKey("lyrics_in_full")
+        val LYRIC_PLACEMENT = stringPreferencesKey("lyric_placement")
+        val LYRIC_DISPLAY_MODE = stringPreferencesKey("lyric_display_mode")
+        val LYRIC_LEAD_MS = intPreferencesKey("lyric_lead_ms")
         val KEEP_CLEAR_STATUS_BAR = booleanPreferencesKey("keep_clear_status_bar")
         val SWIPE_DISMISS = booleanPreferencesKey("swipe_dismiss")
         val HORIZ_SWIPE = stringPreferencesKey("horiz_swipe")
+        val AUTO_COLLAPSE_SEC = intPreferencesKey("auto_collapse_sec")
+        val PAUSE_AUTO_HIDE_SEC = intPreferencesKey("pause_auto_hide_sec")
+        val HIGH_REFRESH_120 = booleanPreferencesKey("high_refresh_120")
+
+        val GLASS_OPT_ENABLED = booleanPreferencesKey("glass_opt_enabled")
+        val GLASS_DIR_REFL = booleanPreferencesKey("glass_dir_refl")
+        val GLASS_AMB_REFL = booleanPreferencesKey("glass_amb_refl")
+        val GLASS_PRISM = booleanPreferencesKey("glass_prism")
+        val GLASS_CAUSTIC = booleanPreferencesKey("glass_caustic")
+        val GLASS_RIPPLE = booleanPreferencesKey("glass_ripple")
+        val GLASS_PERF = booleanPreferencesKey("glass_perf")
+        val GLASS_REFL_ANGLE = floatPreferencesKey("glass_refl_angle")
+        val GLASS_REFL_FALLOFF = floatPreferencesKey("glass_refl_falloff")
 
         val GLASS_OPACITY = floatPreferencesKey("glass_opacity")
         val GLASS_REFRACTION = floatPreferencesKey("glass_refraction")
@@ -83,6 +100,9 @@ class IslandPreferences(private val context: Context) {
             ?: IslandMode.COMPANION
         val preset = prefs[Keys.START_PRESET]?.let { runCatching { StartPreset.valueOf(it) }.getOrNull() }
             ?: StartPreset.MEDIA_AND_CALLS
+        val appTheme = prefs[Keys.APP_THEME_STYLE]
+            ?.let { runCatching { com.shibma.island.core.AppThemeStyle.valueOf(it) }.getOrNull() }
+            ?: com.shibma.island.core.AppThemeStyle.DARK
         val theme = prefs[Keys.THEME_STYLE]?.let { runCatching { ThemeStyle.valueOf(it) }.getOrNull() }
             ?: ThemeStyle.LIQUID_GLASS_DARK
         val cutoutPreset = prefs[Keys.CUTOUT_PRESET]?.let { runCatching { CutoutPreset.valueOf(it) }.getOrNull() }
@@ -95,6 +115,7 @@ class IslandPreferences(private val context: Context) {
             serviceEnabled = prefs[Keys.SERVICE_ENABLED] ?: false,
             islandMode = mode,
             startPreset = preset,
+            appThemeStyle = appTheme,
             themeStyle = theme,
             offlineOnly = prefs[Keys.OFFLINE_ONLY] ?: false,
             lyricsFallbackSources = prefs[Keys.LYRICS_FALLBACK] ?: true,
@@ -105,11 +126,32 @@ class IslandPreferences(private val context: Context) {
             showLyricsUnderCamera = prefs[Keys.LYRICS_UNDER_CAMERA] ?: true,
             showLyricsInCompanion = prefs[Keys.LYRICS_IN_COMPANION] ?: true,
             showLyricsInFullMode = prefs[Keys.LYRICS_IN_FULL] ?: true,
+            lyricPlacement = prefs[Keys.LYRIC_PLACEMENT]
+                ?.let { runCatching { com.shibma.island.core.LyricPlacement.valueOf(it) }.getOrNull() }
+                ?: com.shibma.island.core.LyricPlacement.BELOW_CAMERA,
+            lyricDisplayMode = prefs[Keys.LYRIC_DISPLAY_MODE]
+                ?.let { runCatching { com.shibma.island.core.LyricDisplayMode.valueOf(it) }.getOrNull() }
+                ?: com.shibma.island.core.LyricDisplayMode.WORD_BY_WORD,
+            lyricLeadOffsetMs = (prefs[Keys.LYRIC_LEAD_MS] ?: 200).toLong(),
             keepClearOfStatusBar = prefs[Keys.KEEP_CLEAR_STATUS_BAR] ?: true,
             swipeToDismissEnabled = prefs[Keys.SWIPE_DISMISS] ?: true,
             horizontalSwipeAction = prefs[Keys.HORIZ_SWIPE]
                 ?.let { runCatching { com.shibma.island.core.SwipeGestureAction.valueOf(it) }.getOrNull() }
                 ?: com.shibma.island.core.SwipeGestureAction.HIDE_TO_CAMERA,
+            autoCollapseSeconds = prefs[Keys.AUTO_COLLAPSE_SEC] ?: 8,
+            pauseAutoHideSeconds = prefs[Keys.PAUSE_AUTO_HIDE_SEC] ?: 10,
+            highRefresh120Hz = prefs[Keys.HIGH_REFRESH_120] ?: true,
+            glassOptions = com.shibma.island.core.LiquidGlassOptions(
+                enabled = prefs[Keys.GLASS_OPT_ENABLED] ?: true,
+                directionalReflection = prefs[Keys.GLASS_DIR_REFL] ?: true,
+                ambientReflection = prefs[Keys.GLASS_AMB_REFL] ?: true,
+                prismDispersion = prefs[Keys.GLASS_PRISM] ?: true,
+                causticSweep = prefs[Keys.GLASS_CAUSTIC] ?: true,
+                tapRipple = prefs[Keys.GLASS_RIPPLE] ?: true,
+                performanceMode = prefs[Keys.GLASS_PERF] ?: false,
+                reflectionAngleRad = prefs[Keys.GLASS_REFL_ANGLE] ?: 0.785f,
+                reflectionFalloff = prefs[Keys.GLASS_REFL_FALLOFF] ?: 1.8f
+            ),
             autoHideInPlayer = prefs[Keys.AUTO_HIDE_PLAYER] ?: true,
             autoHideFullscreenLandscape = prefs[Keys.AUTO_HIDE_LANDSCAPE] ?: true,
             hapticFeedback = prefs[Keys.HAPTIC_FEEDBACK] ?: true,
@@ -188,6 +230,44 @@ class IslandPreferences(private val context: Context) {
 
     suspend fun updateTheme(theme: ThemeStyle) {
         context.islandDataStore.edit { it[Keys.THEME_STYLE] = theme.name }
+    }
+
+    suspend fun updateAppTheme(appTheme: com.shibma.island.core.AppThemeStyle) {
+        context.islandDataStore.edit { it[Keys.APP_THEME_STYLE] = appTheme.name }
+    }
+
+    suspend fun updateLyricPresentation(
+        placement: com.shibma.island.core.LyricPlacement,
+        displayMode: com.shibma.island.core.LyricDisplayMode,
+        leadOffsetMs: Long
+    ) {
+        context.islandDataStore.edit { p ->
+            p[Keys.LYRIC_PLACEMENT] = placement.name
+            p[Keys.LYRIC_DISPLAY_MODE] = displayMode.name
+            p[Keys.LYRIC_LEAD_MS] = leadOffsetMs.toInt().coerceIn(-1500, 1500)
+        }
+    }
+
+    suspend fun updateBehaviorTimers(autoCollapseSec: Int, pauseAutoHideSec: Int, highRefresh: Boolean) {
+        context.islandDataStore.edit { p ->
+            p[Keys.AUTO_COLLAPSE_SEC] = autoCollapseSec.coerceIn(0, 60)
+            p[Keys.PAUSE_AUTO_HIDE_SEC] = pauseAutoHideSec.coerceIn(0, 120)
+            p[Keys.HIGH_REFRESH_120] = highRefresh
+        }
+    }
+
+    suspend fun updateGlassOptions(opts: com.shibma.island.core.LiquidGlassOptions) {
+        context.islandDataStore.edit { p ->
+            p[Keys.GLASS_OPT_ENABLED] = opts.enabled
+            p[Keys.GLASS_DIR_REFL] = opts.directionalReflection
+            p[Keys.GLASS_AMB_REFL] = opts.ambientReflection
+            p[Keys.GLASS_PRISM] = opts.prismDispersion
+            p[Keys.GLASS_CAUSTIC] = opts.causticSweep
+            p[Keys.GLASS_RIPPLE] = opts.tapRipple
+            p[Keys.GLASS_PERF] = opts.performanceMode
+            p[Keys.GLASS_REFL_ANGLE] = opts.reflectionAngleRad
+            p[Keys.GLASS_REFL_FALLOFF] = opts.reflectionFalloff
+        }
     }
 
     suspend fun updateGlassOptics(opacity: Float, refraction: Float, blurRadius: Int) {

@@ -20,6 +20,40 @@ enum class StartPreset(val displayName: String, val subtitle: String) {
     FULL_EXPERIENCE("Full Experience", "All activities including notifications, charging & Bluetooth")
 }
 
+enum class AppThemeStyle(val displayName: String) {
+    SYSTEM("System"),
+    DARK("Dark"),
+    LIGHT("Light"),
+    AMOLED("AMOLED"),
+    MATERIAL_YOU("Material You")
+}
+
+enum class LyricPlacement(val displayName: String, val subtitle: String) {
+    INSIDE_PILL("Inside Pill", "Classic lyric line inside the island pill"),
+    BELOW_CAMERA("Below Camera", "Crisp floating lyric bar directly below the punch-hole"),
+    LEFT_SIDE("Left Edge", "Compact unobtrusive lyric badge on upper-left"),
+    RIGHT_SIDE("Right Edge", "Compact unobtrusive lyric badge on upper-right"),
+    CORNER_TICKER("Top Corner", "Minimal non-blocking pill tucked near the corner")
+}
+
+enum class LyricDisplayMode(val displayName: String, val subtitle: String) {
+    LINE_BY_LINE("Line by Line", "Smooth full-line crossfade"),
+    WORD_BY_WORD("Word Highlight", "Highlights each word synced to playback"),
+    SINGLE_WORD_PULSE("Active Words", "Shows only the active 1–3 words (least blocking)")
+}
+
+data class LiquidGlassOptions(
+    val enabled: Boolean = true,
+    val directionalReflection: Boolean = true,
+    val ambientReflection: Boolean = true,
+    val prismDispersion: Boolean = true,
+    val causticSweep: Boolean = true,
+    val tapRipple: Boolean = true,
+    val performanceMode: Boolean = false,
+    val reflectionAngleRad: Float = 0.785f,
+    val reflectionFalloff: Float = 1.8f
+)
+
 enum class ThemeStyle(val displayName: String, val tag: String) {
     LIQUID_GLASS_DARK("Liquid Glass Dark", "AGSL Refraction"),
     LIQUID_GLASS_LIGHT("Liquid Glass Light", "Frosted Prism"),
@@ -317,6 +351,7 @@ data class IslandSettings(
     val serviceEnabled: Boolean = false,
     val islandMode: IslandMode = IslandMode.COMPANION,
     val startPreset: StartPreset = StartPreset.MEDIA_AND_CALLS,
+    val appThemeStyle: AppThemeStyle = AppThemeStyle.DARK,
     val themeStyle: ThemeStyle = ThemeStyle.LIQUID_GLASS_DARK,
     val offlineOnly: Boolean = false,
     val lyricsFallbackSources: Boolean = true,
@@ -327,9 +362,16 @@ data class IslandSettings(
     val showLyricsUnderCamera: Boolean = true,
     val showLyricsInCompanion: Boolean = true,
     val showLyricsInFullMode: Boolean = true,
+    val lyricPlacement: LyricPlacement = LyricPlacement.BELOW_CAMERA,
+    val lyricDisplayMode: LyricDisplayMode = LyricDisplayMode.WORD_BY_WORD,
+    val lyricLeadOffsetMs: Long = 200L,
     val keepClearOfStatusBar: Boolean = true,
     val swipeToDismissEnabled: Boolean = true,
     val horizontalSwipeAction: SwipeGestureAction = SwipeGestureAction.HIDE_TO_CAMERA,
+    val autoCollapseSeconds: Int = 8,
+    val pauseAutoHideSeconds: Int = 10,
+    val highRefresh120Hz: Boolean = true,
+    val glassOptions: LiquidGlassOptions = LiquidGlassOptions(),
     val autoHideInPlayer: Boolean = true,
     val autoHideFullscreenLandscape: Boolean = true,
     val hapticFeedback: Boolean = true,
