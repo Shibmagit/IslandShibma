@@ -119,6 +119,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
     private var overlayView: ComposeView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var detectedCutout: CutoutRect? = null
+    private var statusBarHeightPx: Int = 0
     private var lastInsetSignature: String = ""
     private val _isWindowFixedExpanded = MutableStateFlow(false)
     private var isWindowFixedExpanded = false
@@ -328,7 +329,9 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
                         lyricsStatus = if (sameLyrics) "" else currentLyricsStatus
                     )
                 )
-                if (!sameLyrics) triggerLyricsFetch(track)
+                if (!sameLyrics && currentSettings.lyricsEnabledForCurrentMode) {
+                    triggerLyricsFetch(track)
+                }
                 restartLyricsTicker()
             }
         }
@@ -343,6 +346,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
     }
 
     private fun triggerLyricsFetch(track: TrackInfo) {
+        if (!currentSettings.lyricsEnabledForCurrentMode) return
         lyricsFetchJob?.cancel()
         val generation = priorityQueue.nextMediaGeneration()
         activeLyricsTrackKey = track.trackKey
@@ -385,6 +389,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
 
     private fun restartLyricsTicker() {
         lyricsTickJob?.cancel()
+        if (!currentSettings.lyricsEnabledForCurrentMode) return
         val track = mediaTracker.currentTrack.value ?: return
         if (!track.isPlaying || !systemMonitor.isScreenInteractive.value) return
         val lyrics = activeLyrics ?: return
@@ -492,7 +497,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
         } else 0f
         val baseCardDp = when (activity) {
             is IslandActivity.MediaAndLyrics -> {
-                if (!activity.lyrics?.lines.isNullOrEmpty()) 288f else 156f
+                if (currentSettings.lyricsEnabledForCurrentMode && !activity.lyrics?.lines.isNullOrEmpty()) 288f else 156f
             }
             is IslandActivity.NotificationAlert -> {
                 if (activity.actions.any { it.hasRemoteInput }) 196f else 132f
@@ -612,12 +617,21 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
             }
             setOnApplyWindowInsetsListener { _, insets ->
                 val found = extractTopCutout(insets, screenW)
-                val sig = "${screenW}:$found"
-                if (found != null && sig != lastInsetSignature) {
+                val sbTop = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    insets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top
+                } else {
+                    @Suppress("DEPRECATION")
+                    insets.systemWindowInsetTop
+                }
+                val sig = "${screenW}:$found:$sbTop"
+                if (sig != lastInsetSignature) {
                     lastInsetSignature = sig
-                    detectedCutout = found
-                    externalCutoutHint = found
-                    DiagnosticsLog.log("Cutout", "Detected cutout: $found")
+                    if (found != null) {
+                        detectedCutout = found
+                        externalCutoutHint = found
+                    }
+                    if (sbTop > 0) statusBarHeightPx = sbTop
+                    DiagnosticsLog.log("Cutout", "Cutout=$found, statusBar=${statusBarHeightPx}px")
                     post { applyPos() }
                 }
                 insets
@@ -645,6 +659,7 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
                     cameraGapDp = gapDp,
                     cameraSafeTopDp = safeTopDp,
                     fixedSurfaceActive = fixedSurface,
+                    isAboveStatusBar = activeWindowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                     progressMsFlow = playbackProgressMs,
                     callbacks = callbacks
                 )
@@ -664,11 +679,30 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
         }
     }
 
+    private fun effectiveStatusBarPx(density: Float): Int {
+        if (statusBarHeightPx > 0) return statusBarHeightPx
+        val resId = resources.getIdentifier("status_bar_height", "dimen", "android")
+        val fallback = if (resId > 0) resources.getDimensionPixelSize(resId) else (32f * density).toInt()
+        val cutoutBottom = (detectedCutout ?: externalCutoutHint)?.bottom ?: 0
+        return maxOf(fallback, cutoutBottom)
+    }
+
     private fun computeTargetY(density: Float): Int {
         val cfg = currentSettings.cutoutConfig
+        val sbPx = effectiveStatusBarPx(density)
+        val isAboveSb = activeWindowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+
         return if (currentSettings.islandMode == IslandMode.COMPANION) {
-            (cfg.companionYDp * density).toInt().coerceAtLeast(0)
+            val rawY = (cfg.companionYDp * density).toInt().coerceAtLeast(0)
+            // Keep completely clear of status bar icons so they never overlap or bleed onto the pill!
+            if (currentSettings.keepClearOfStatusBar) {
+                rawY.coerceAtLeast(sbPx + (4f * density).toInt())
+            } else rawY
         } else {
+            // In Full Island Mode without Accessibility overlay, stay cleanly below the status bar when guard is ON
+            if (!isAboveSb && currentSettings.keepClearOfStatusBar) {
+                return sbPx + (4f * density).toInt() + (cfg.offsetYDp * density).toInt().coerceAtLeast(0)
+            }
             val cutout = detectedCutout ?: externalCutoutHint
             val baseY = if (cutout != null && CutoutMath.isValidTopCutout(cutout, screenWidthPx())) {
                 (cutout.centerY - (cfg.heightDp * density) / 2f).toInt().coerceAtLeast((4f * density).toInt())
@@ -841,6 +875,38 @@ class IslandOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner,
         onSkipNext = { performHaptic(); mediaTracker.skipNext() },
         onSkipPrev = { performHaptic(); mediaTracker.skipPrevious() },
         onSeekTo = { posMs -> performHaptic(); mediaTracker.seekTo(posMs); _playbackProgressMs.value = posMs },
+        onToggleLyricsForCurrentMode = {
+            performHaptic()
+            val mode = currentSettings.islandMode
+            val nextEnabled = !currentSettings.lyricsEnabledForCurrentMode
+            currentSettings = if (mode == IslandMode.COMPANION) {
+                currentSettings.copy(showLyricsInCompanion = nextEnabled)
+            } else {
+                currentSettings.copy(showLyricsInFullMode = nextEnabled)
+            }
+            _settingsFlow.value = currentSettings
+            serviceScope.launch {
+                IslandApplication.instance.preferences.updateLyricsForMode(mode, nextEnabled)
+            }
+            if (!nextEnabled) {
+                lyricsFetchJob?.cancel()
+                lyricsTickJob?.cancel()
+            } else {
+                mediaTracker.currentTrack.value?.let { track ->
+                    if (activeLyricsTrackKey != track.trackKey || activeLyrics == null) {
+                        triggerLyricsFetch(track)
+                    }
+                    restartLyricsTicker()
+                }
+            }
+            // Resize fixed expanded surface smoothly to match lyrics ON/OFF height!
+            if (_islandState.value.isExpanded) {
+                setWindowExpandedSurface(true, _islandState.value.active)
+            }
+            val msg = if (nextEnabled) "Lyrics ON (${mode.displayName})" else "Lyrics OFF (${mode.displayName})"
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+            DiagnosticsLog.log("Lyrics", msg)
+        },
         onAdjustLyricOffset = { trackKey, deltaMs ->
             performHaptic()
             serviceScope.launch {

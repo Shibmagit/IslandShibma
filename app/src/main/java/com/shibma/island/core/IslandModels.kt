@@ -325,6 +325,9 @@ data class IslandSettings(
     val positionLocked: Boolean = false,
     val splitAroundCamera: Boolean = true,
     val showLyricsUnderCamera: Boolean = true,
+    val showLyricsInCompanion: Boolean = true,
+    val showLyricsInFullMode: Boolean = true,
+    val keepClearOfStatusBar: Boolean = true,
     val swipeToDismissEnabled: Boolean = true,
     val horizontalSwipeAction: SwipeGestureAction = SwipeGestureAction.HIDE_TO_CAMERA,
     val autoHideInPlayer: Boolean = true,
@@ -340,4 +343,10 @@ data class IslandSettings(
     val enabledActivities: EnabledActivities = EnabledActivities(),
     val blockedNotificationPackages: Set<String> = emptySet(),
     val showDebugLogging: Boolean = false
-)
+) {
+    val lyricsEnabledForCurrentMode: Boolean
+        get() = when (islandMode) {
+            IslandMode.COMPANION -> showLyricsInCompanion
+            IslandMode.FULL_ISLAND -> showLyricsInFullMode
+        }
+}

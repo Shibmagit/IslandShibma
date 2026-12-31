@@ -59,6 +59,7 @@ import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Pause
@@ -132,6 +133,7 @@ data class IslandCallbacks(
     val onSkipPrev: () -> Unit,
     val onSeekTo: (Long) -> Unit,
     val onAdjustLyricOffset: (String, Long) -> Unit,
+    val onToggleLyricsForCurrentMode: () -> Unit = {},
     val onCallAnswer: (IslandActivity.IncomingCall) -> Unit,
     val onCallDecline: (IslandActivity.IncomingCall) -> Unit,
     val onCallHangup: (IslandActivity.OngoingCall) -> Unit,
@@ -153,6 +155,7 @@ fun IslandPillOverlay(
     cameraGapDp: Float,
     cameraSafeTopDp: Float,
     fixedSurfaceActive: Boolean = false,
+    isAboveStatusBar: Boolean = false,
     progressMsFlow: StateFlow<Long> = FallbackProgressFlow,
     callbacks: IslandCallbacks
 ) {
@@ -202,6 +205,7 @@ fun IslandPillOverlay(
     }
 
     val isFullSplit = settings.islandMode == IslandMode.FULL_ISLAND && settings.splitAroundCamera
+    val showLyrics = settings.lyricsEnabledForCurrentMode
     val expanded = state.isExpanded
 
     // Explicit spring-driven width/height/corner morph (exact Islandify zero-jank technique!)
@@ -236,7 +240,7 @@ fun IslandPillOverlay(
     val targetH: Dp = if (expanded) {
         val baseCard = when (active) {
             is IslandActivity.MediaAndLyrics -> {
-                val hasLyrics = !active.lyrics?.lines.isNullOrEmpty()
+                val hasLyrics = showLyrics && !active.lyrics?.lines.isNullOrEmpty()
                 if (hasLyrics) 288.dp else 156.dp
             }
             is IslandActivity.NotificationAlert -> {
@@ -462,7 +466,11 @@ fun IslandPillOverlay(
                     },
                     accentColor = accentColor,
                     isDark = palette.isDark,
-                    glassOpacity = palette.baseOpacity.coerceAtLeast(if (expanded) 0.86f else 0.72f),
+                    glassOpacity = if (isAboveStatusBar && settings.islandMode == IslandMode.FULL_ISLAND && !expanded) {
+                        palette.baseOpacity.coerceAtLeast(0.94f)
+                    } else {
+                        palette.baseOpacity.coerceAtLeast(if (expanded) 0.86f else 0.76f)
+                    },
                     refractionStrength = palette.refractionStrength,
                     chromaStrength = palette.chromaStrength,
                     timeSeconds = shaderTime,
@@ -510,7 +518,7 @@ fun IslandPillOverlay(
                     if (isFullSplit) {
                         SplitCompactContent(active, palette, accentColor, cameraGapDp, powerSaveMode)
                     } else {
-                        CompanionCompactContent(active, palette, accentColor, powerSaveMode)
+                        CompanionCompactContent(active, palette, accentColor, showLyrics, powerSaveMode)
                     }
                 } else {
                     Column(
@@ -524,14 +532,14 @@ fun IslandPillOverlay(
                             ),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        ExpandedContent(active, palette, accentColor, progressMsFlow, callbacks)
+                        ExpandedContent(active, palette, accentColor, showLyrics, progressMsFlow, callbacks)
                     }
                 }
             }
         }
 
         // Companion synced-lyric sub-pill directly BELOW the camera hole when in Full Island Mode!
-        if (!expanded && isFullSplit && settings.showLyricsUnderCamera && active is IslandActivity.MediaAndLyrics) {
+        if (!expanded && isFullSplit && showLyrics && settings.showLyricsUnderCamera && active is IslandActivity.MediaAndLyrics) {
             val lyricLine = active.lyrics?.lines?.getOrNull(active.activeLineIndex)?.text
             if (!lyricLine.isNullOrBlank()) {
                 Spacer(Modifier.height(4.dp))
@@ -649,6 +657,7 @@ private fun CompanionCompactContent(
     activity: IslandActivity,
     palette: IslandGlassPalette,
     accent: Color,
+    showLyrics: Boolean,
     powerSaveMode: Boolean
 ) {
     val fontFamily = if (palette.isGlyphDotted) FontFamily.Monospace else FontFamily.SansSerif
@@ -661,7 +670,7 @@ private fun CompanionCompactContent(
         when (activity) {
             is IslandActivity.MediaAndLyrics -> {
                 MiniAlbumArt(activity.track.albumArt, accent, sizeDp = 22)
-                val lyricLine = activity.lyrics?.lines?.getOrNull(activity.activeLineIndex)?.text
+                val lyricLine = if (showLyrics) activity.lyrics?.lines?.getOrNull(activity.activeLineIndex)?.text else null
                 Text(
                     text = lyricLine ?: activity.track.title,
                     color = palette.pillText,
@@ -724,11 +733,12 @@ private fun ExpandedContent(
     activity: IslandActivity,
     palette: IslandGlassPalette,
     accent: Color,
+    showLyrics: Boolean,
     progressMsFlow: StateFlow<Long>,
     callbacks: IslandCallbacks
 ) {
     when (activity) {
-        is IslandActivity.MediaAndLyrics -> ExpandedMediaLyricsCard(activity, palette, accent, progressMsFlow, callbacks)
+        is IslandActivity.MediaAndLyrics -> ExpandedMediaLyricsCard(activity, palette, accent, showLyrics, progressMsFlow, callbacks)
         is IslandActivity.IncomingCall -> ExpandedIncomingCallCard(activity, palette, callbacks)
         is IslandActivity.OngoingCall -> ExpandedOngoingCallCard(activity, palette, callbacks)
         is IslandActivity.OtpAlert -> ExpandedOtpCard(activity, palette, accent, callbacks)
@@ -745,18 +755,36 @@ private fun ExpandedMediaLyricsCard(
     media: IslandActivity.MediaAndLyrics,
     palette: IslandGlassPalette,
     accent: Color,
+    showLyrics: Boolean,
     progressMsFlow: StateFlow<Long>,
     callbacks: IslandCallbacks
 ) {
     val track = media.track
-    val lyrics = media.lyrics
+    val lyrics = if (showLyrics) media.lyrics else null
     val fontFamily = if (palette.isGlyphDotted) FontFamily.Monospace else FontFamily.SansSerif
 
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         MiniAlbumArt(track.albumArt, accent, sizeDp = 44, cornerDp = 12)
         Column(modifier = Modifier.weight(1f)) {
             Text(track.title, color = palette.pillText, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = fontFamily, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(track.artist.ifBlank { track.album }, color = palette.pillSubtext, fontSize = 11.5.sp, fontFamily = fontFamily, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        // 1-tap Lyrics ON/OFF button right inside the island card!
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .background(if (showLyrics) accent.copy(alpha = 0.22f) else palette.pillSubtext.copy(alpha = 0.14f))
+                .border(0.6.dp, if (showLyrics) accent.copy(alpha = 0.65f) else palette.pillBorder.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+                .clickable { callbacks.onToggleLyricsForCurrentMode() }
+                .padding(horizontal = 7.dp, vertical = 4.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                Icons.Rounded.Lyrics,
+                contentDescription = if (showLyrics) "Disable lyrics" else "Enable lyrics",
+                tint = if (showLyrics) accent else palette.pillSubtext.copy(alpha = 0.55f),
+                modifier = Modifier.size(15.dp)
+            )
         }
         SoundWaveIndicator(isPlaying = track.isPlaying, color = accent)
         IconButton(onClick = callbacks.onCollapse, modifier = Modifier.size(28.dp)) {
@@ -823,7 +851,7 @@ private fun ExpandedMediaLyricsCard(
                 }
             }
         }
-    } else if (media.lyricsStatus.isNotBlank()) {
+    } else if (showLyrics && media.lyricsStatus.isNotBlank()) {
         Text(media.lyricsStatus, color = palette.pillSubtext, fontSize = 11.5.sp)
     }
 

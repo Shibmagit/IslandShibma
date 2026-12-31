@@ -56,6 +56,9 @@ class IslandPreferences(private val context: Context) {
 
         val SPLIT_CAMERA = booleanPreferencesKey("split_camera")
         val LYRICS_UNDER_CAMERA = booleanPreferencesKey("lyrics_under_camera")
+        val LYRICS_IN_COMPANION = booleanPreferencesKey("lyrics_in_companion")
+        val LYRICS_IN_FULL = booleanPreferencesKey("lyrics_in_full")
+        val KEEP_CLEAR_STATUS_BAR = booleanPreferencesKey("keep_clear_status_bar")
         val SWIPE_DISMISS = booleanPreferencesKey("swipe_dismiss")
         val HORIZ_SWIPE = stringPreferencesKey("horiz_swipe")
 
@@ -100,6 +103,9 @@ class IslandPreferences(private val context: Context) {
             positionLocked = prefs[Keys.POSITION_LOCKED] ?: false,
             splitAroundCamera = prefs[Keys.SPLIT_CAMERA] ?: true,
             showLyricsUnderCamera = prefs[Keys.LYRICS_UNDER_CAMERA] ?: true,
+            showLyricsInCompanion = prefs[Keys.LYRICS_IN_COMPANION] ?: true,
+            showLyricsInFullMode = prefs[Keys.LYRICS_IN_FULL] ?: true,
+            keepClearOfStatusBar = prefs[Keys.KEEP_CLEAR_STATUS_BAR] ?: true,
             swipeToDismissEnabled = prefs[Keys.SWIPE_DISMISS] ?: true,
             horizontalSwipeAction = prefs[Keys.HORIZ_SWIPE]
                 ?.let { runCatching { com.shibma.island.core.SwipeGestureAction.valueOf(it) }.getOrNull() }
@@ -222,6 +228,19 @@ class IslandPreferences(private val context: Context) {
 
     suspend fun updateLyricsUnderCamera(enabled: Boolean) {
         context.islandDataStore.edit { it[Keys.LYRICS_UNDER_CAMERA] = enabled }
+    }
+
+    suspend fun updateLyricsForMode(mode: IslandMode, enabled: Boolean) {
+        context.islandDataStore.edit { p ->
+            when (mode) {
+                IslandMode.COMPANION -> p[Keys.LYRICS_IN_COMPANION] = enabled
+                IslandMode.FULL_ISLAND -> p[Keys.LYRICS_IN_FULL] = enabled
+            }
+        }
+    }
+
+    suspend fun updateKeepClearOfStatusBar(enabled: Boolean) {
+        context.islandDataStore.edit { it[Keys.KEEP_CLEAR_STATUS_BAR] = enabled }
     }
 
     suspend fun updateSwipeGestures(enabled: Boolean, horizontalAction: com.shibma.island.core.SwipeGestureAction) {

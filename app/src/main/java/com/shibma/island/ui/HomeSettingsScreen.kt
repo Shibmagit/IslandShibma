@@ -543,6 +543,15 @@ private fun IslandConfigTab(
                     scope.launch { preferences.updateLyricsUnderCamera(it) }
                 }
             }
+            SwitchRow("Show lyrics in Companion Mode", "Disable to show clean track title only (saves battery)", settings.showLyricsInCompanion) {
+                scope.launch { preferences.updateLyricsForMode(IslandMode.COMPANION, it) }
+            }
+            SwitchRow("Show lyrics in Full Island Mode", "Disable to hide lyrics strip & box (also toggleable directly on the island)", settings.showLyricsInFullMode) {
+                scope.launch { preferences.updateLyricsForMode(IslandMode.FULL_ISLAND, it) }
+            }
+            SwitchRow("Keep clear of status bar", "Stops status bar icons from appearing on the island when Accessibility overlay is off", settings.keepClearOfStatusBar) {
+                scope.launch { preferences.updateKeepClearOfStatusBar(it) }
+            }
             SlimGlassSlider("Corner Radius", cfg.cornerRadiusDp, 10f..36f, "${cfg.cornerRadiusDp.toInt()} dp") {
                 scope.launch { preferences.updateCutoutConfig(cfg.copy(cornerRadiusDp = it)) }
             }
@@ -625,6 +634,21 @@ private fun LyricsTab(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text("Synced Lyrics Engine", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+
+        GlassCard {
+            Text("Per-Mode Lyrics Control", fontWeight = FontWeight.SemiBold)
+            SwitchRow("Lyrics in Companion Mode", "Turn off for compact title-only pill & zero lyrics fetches", settings.showLyricsInCompanion) {
+                scope.launch { preferences.updateLyricsForMode(IslandMode.COMPANION, it) }
+            }
+            SwitchRow("Lyrics in Full Island Mode", "Turn off for minimal camera pill & media controls only", settings.showLyricsInFullMode) {
+                scope.launch { preferences.updateLyricsForMode(IslandMode.FULL_ISLAND, it) }
+            }
+            Text(
+                "Tip: You can also tap the music-lines icon directly inside the expanded island card to turn lyrics ON or OFF instantly.",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
 
         GlassCard {
             SwitchRow("Offline-Only mode", "Blocks all network calls; uses local cache & imported .lrc files only", settings.offlineOnly) {
